@@ -6,7 +6,7 @@ How the system works, why each choice was made, likely panel questions with answ
 
 ## 1. The one-minute pitch
 
-> "A market maker earns the spread but loses to two things: inventory risk and adverse selection. My agent prices with Avellaneda–Stoikov, shifting both quotes away from inventory it doesn't want. On top of that it measures toxicity two ways. VPIN tells it when flow is one-sided. Markouts on its own fills tell it whether it's been picked off. Toxicity widens its spread and shrinks its size. Every order passes a risk gate that the strategy can't bypass, and that gate *guarantees* the position limit even if every resting order fills. I built a deterministic exchange simulator with hostile traders to prove it. On 30 random worlds it never saw, it gets 1.5× the Sharpe of plain A-S and 10× that of a fixed spread, and 117 tests check the invariants on every step."
+> "A market maker earns the spread but loses to two things: inventory risk and adverse selection. My agent prices with Avellaneda–Stoikov, shifting both quotes away from inventory it doesn't want. On top of that it measures toxicity two ways. VPIN tells it when flow is one-sided. Markouts on its own fills tell it whether it's been picked off. Toxicity widens its spread and shrinks its size. Every order passes a risk gate that the strategy can't bypass, and that gate *guarantees* the position limit even if every resting order fills. I built a deterministic exchange simulator with hostile traders to prove it. On 30 random worlds it never saw, it gets 1.5× the Sharpe of plain A-S and 10× that of a fixed spread, and 122 tests check the invariants on every step."
 
 ---
 
@@ -76,6 +76,12 @@ q_lo − open_sells ≥ −L          (q_lo = position if every sell IOC fills)
 
 Fills move along these constraints and can never violate them. A buy fill raises `q` by `f` and lowers `open_buys` by `f`, so the sum is unchanged. That's why |q| ≤ L holds after **every** event, not just at decision time.
 
+**Orders in flight (real venues).** Our simulator confirms every order and cancel within the same step, so `open_orders` is always exact. A real venue isn't: an order we've sent may not show up yet, and an order we've cancelled can still fill before the cancel lands. Either way the inequality above could be broken while every snapshot looks fine. Two additions close this:
+- `MarketView.in_flight`: orders sent but not yet confirmed. The gate counts them like resting orders, but they can't be cancelled yet.
+- `RiskLimits(instant_cancels=False)`: a cancelled order keeps using headroom until the venue confirms the cancel. A cancel-and-replace can therefore shrink our quote for one step, but it can never double our exposure.
+
+`mm serve --async-venue` turns on both: every order carries a client id, and it stays in flight until the venue acknowledges it, or until `--ack-timeout` snapshots pass (the stated latency assumption). The property test generates in-flight orders and late cancels, and mutation testing confirms it fails if the gate ignores either one.
+
 **Kill switch.** It has two legs. An absolute loss limit (P&L ≤ −2,500) protects capital at the start. A drawdown limit (4,000 below peak) stops a profitable agent from giving everything back. After it trips, the gate passes only cancels and IOCs that move towards flat, and it can never cross through zero.
 
 ---
@@ -115,6 +121,12 @@ Seeded `SeedSequence` streams, a seeded agent order within each step, and no wal
 **Q: What happens if the market data is garbage?**
 `MarketView.sanity_issues()` catches NaN, infinity, non-positive sizes, unordered or crossed books. The agent then sends `CancelAll` and nothing else. A property test fuzzes this.
 
+**Q: Your simulator confirms orders instantly. What about a real venue with latency?**
+An order we've sent but that isn't confirmed yet can still fill, and so can one we've cancelled but whose cancel hasn't landed. The gate counts both against the limit (`in_flight`, `instant_cancels=False`), so the guarantee holds against what the venue will eventually do. `mm serve --async-venue` does the bookkeeping with client ids. The cost is that quotes shrink for a step after a cancel-and-replace.
+
+**Q: What if the order book's rules change, say to pro-rata matching?**
+Only `src/mm/book` and `src/mm/exchange` change. The agent sees a `MarketView` and returns actions; it never touches the book. The money-balance and no-double-fill tests still apply; only the price-time priority and self-trade tests describe our particular rules.
+
 **Q: How does a self-trade get handled?**
 Cancel-resting self-trade prevention: an incoming order never matches its owner's resting order. The resting order is cancelled instead (`order_book.py: match`).
 
@@ -140,5 +152,6 @@ The per-step Python loop. Use a Rust core (book, gate, quoting), incremental boo
 | "Turn off toxicity to compare" | `MMConfig(use_toxicity=False)` | that's exactly the `naive_as` baseline |
 | "Re-tune after a change" | `uv run mm calibrate` | uses training seeds only |
 | "Plug into our harness" | `uv run mm serve` | JSON lines; protocol at the top of `src/mm/adapters/jsonl.py` |
+| "Our venue has latency / async acks" | `uv run mm serve --async-venue --ack-timeout N` | unconfirmed orders and cancels count against limits until acknowledged |
 
 After any change: `uv run pytest -q` (about 20 s), then `uv run mm run --seeds 8 --random-worlds 16` (about 30 s).

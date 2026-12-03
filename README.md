@@ -10,7 +10,7 @@ An automated market maker that quotes two-sided markets profitably while defendi
 make run
 ```
 
-This builds the pinned Docker image, runs the full test suite (117 tests, including property-based invariant tests), then runs the end-to-end evaluation. The evaluation covers an invariant pass, a determinism check, a benchmark on held-out seeds and unseen random worlds, and a head-to-head tournament. Results go to `reports/report.html` (self-contained, open in any browser) and `reports/report.json`. It takes about 1.5 minutes on a 2-core machine.
+This builds the pinned Docker image, runs the full test suite (122 tests, including property-based invariant tests), then runs the end-to-end evaluation. The evaluation covers an invariant pass, a determinism check, a benchmark on held-out seeds and unseen random worlds, and a head-to-head tournament. Results go to `reports/report.html` (self-contained, open in any browser) and `reports/report.json`. It takes about 1.5 minutes on a 2-core machine.
 
 Without Docker (needs [uv](https://docs.astral.sh/uv/)):
 
@@ -79,6 +79,8 @@ P&L is in ticks·lots, marked to the hidden true value. The full table, with 95%
 ## Plugging into an external tournament
 
 `mm serve` reads one JSON market snapshot per line on stdin and writes one line of actions to stdout. The protocol is documented at the top of `src/mm/adapters/jsonl.py`. Malformed input is answered with `cancel_all` and never crashes the process. Any Python harness can also import `mm.agent.market_maker.AdaptiveMarketMaker` directly and call `on_event(MarketView)`.
+
+If the venue can reply before it has processed our previous orders or cancels, run `mm serve --async-venue`. Every order then carries a client id (`cid`). Until the venue confirms it (through `acks`, or `cid` echoed in `open_orders` or `my_fills`), the risk gate counts it as open, and cancelled orders keep counting until they leave `open_orders`. That way the position limit holds against what the venue will eventually do, not just its last snapshot. Unconfirmed orders expire after `--ack-timeout` snapshots (default 10), which is the stated latency assumption.
 
 ## Reproducibility
 

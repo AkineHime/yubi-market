@@ -12,6 +12,12 @@ these invariants:
   I3  per-order qty in [1, max_order_qty]; open order count <= max_open_orders
   I4  once the kill switch trips, only cancels and position-reducing IOC orders pass
   I5  a malformed market view (or no reference price) => cancel everything, nothing else
+
+On an asynchronous venue (``instant_cancels=False``) two things can fill that the
+synchronous simulator never lets fill: orders still in flight (``view.in_flight``) and
+orders whose cancel we have sent but the venue has not yet applied. Both keep counting
+against headroom, so I1 holds against the venue's eventual state, not just its
+snapshot (docs/DEFENSE.md, "Plugging into another venue").
 """
 
 from __future__ import annotations
@@ -30,6 +36,7 @@ class RiskLimits:
     max_order_qty: int = 20
     max_open_orders: int = 8
     price_band: int = 50  # ticks from reference price
+    instant_cancels: bool = True  # False on an async venue: a cancelled order may still fill
 
 
 class RiskManager:
@@ -77,11 +84,14 @@ class RiskManager:
         # the highest and lowest position reachable: buy headroom is checked against
         # q_hi, sell headroom against q_lo (see docs/ai-audit.md, entry 1).
         q_hi = q_lo = view.position
-        open_buy = sum(o.remaining for o in live.values() if o.side is Side.BUY)
-        open_sell = sum(o.remaining for o in live.values() if o.side is Side.SELL)
-        own_bid = max((o.price for o in live.values() if o.side is Side.BUY), default=None)
-        own_ask = min((o.price for o in live.values() if o.side is Side.SELL), default=None)
-        n_open = len(live)
+        # everything that may still fill: live orders, orders still in flight, and, unless
+        # the venue applies cancels instantly, the orders we have just cancelled
+        counted = [*(view.open_orders if not L.instant_cancels else live.values()), *view.in_flight]
+        open_buy = sum(o.remaining for o in counted if o.side is Side.BUY)
+        open_sell = sum(o.remaining for o in counted if o.side is Side.SELL)
+        own_bid = max((o.price for o in counted if o.side is Side.BUY), default=None)
+        own_ask = min((o.price for o in counted if o.side is Side.SELL), default=None)
+        n_open = len(counted)
 
         # --- 3. new orders, each clipped against remaining headroom
         for a in actions:

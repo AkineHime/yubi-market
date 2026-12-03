@@ -30,7 +30,7 @@ A CLI (`mm run | calibrate | serve`) and a self-contained HTML report: Sharpe an
 
 ## 5. Invariants, Concurrency & Edge Conditions
 Checked every step:
-- **Worst-case inventory:** `q_max + open_buys ≤ L` and `q_min − open_sells ≥ −L` under every take-order outcome, so |q| ≤ L even if everything fills.
+- **Worst-case inventory:** `q_max + open_buys ≤ L` and `q_min − open_sells ≥ −L` under every take-order outcome, so |q| ≤ L even if everything fills, including unconfirmed orders and cancels on an async venue.
 - **No double fills:** no fill after a cancel, and positions and cash plus fees each sum to zero.
 - **Book integrity:** never crossed, price-time priority intact, no self-trades.
 - **Quote hygiene:** quotes are post-only, inside a price band, and never cross our own quotes.
@@ -38,7 +38,7 @@ Checked every step:
 - **Bad data:** malformed views (NaN, crossed, infinite) result in a cancel only.
 - **Determinism:** the same seed gives the same fill log, byte for byte.
 
-**Tests:** 117, including Hypothesis property tests (random order flow, hostile action lists, audited random worlds) and adversarial cases: snipers, a flash crash, spoofing, a one-sided sweeper and garbage feeds.
+**Tests:** 122, including Hypothesis property tests (random order flow, hostile action lists, audited random worlds) and adversarial cases: snipers, a flash crash, spoofing, a one-sided sweeper and garbage feeds.
 
 ## 6. Empirical Benchmarks
 Agents ran solo in identical seeded worlds, over 20 held-out seeds × 3,000 steps plus 30 unseen random worlds. P&L is in ticks·lots, marked to true value.

@@ -33,6 +33,10 @@ class MarketView:
     position: int
     cash: int  # cash units (CASH_SCALE per tick*lot)
     open_orders: tuple[OpenOrder, ...]
+    # Orders sent but not yet confirmed by an asynchronous venue (place or take). They
+    # cannot be cancelled yet but may still fill, so the risk gate counts them as open.
+    # Always empty in our simulator, which confirms every order within the step.
+    in_flight: tuple[OpenOrder, ...] = ()
 
     @property
     def best_bid(self) -> int | None:

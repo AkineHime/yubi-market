@@ -62,10 +62,15 @@ def cmd_calibrate(args) -> int:
 
 
 def cmd_serve(args) -> int:
-    from mm.adapters.jsonl import serve
-    from mm.agent.market_maker import AdaptiveMarketMaker
+    from mm.adapters.jsonl import AsyncBridge, serve
+    from mm.agent.market_maker import AdaptiveMarketMaker, MMConfig
+    from mm.agent.risk import RiskLimits
 
-    serve(AdaptiveMarketMaker(args.name))
+    if not args.async_venue:
+        serve(AdaptiveMarketMaker(args.name))
+        return 0
+    agent = AdaptiveMarketMaker(args.name, MMConfig(risk=RiskLimits(instant_cancels=False)))
+    serve(agent, bridge=AsyncBridge(agent, ack_timeout=args.ack_timeout))
     return 0
 
 
@@ -90,6 +95,9 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser("serve", help="JSON-lines agent bridge on stdin/stdout")
     s.add_argument("--name", default="adaptive")
+    s.add_argument("--async-venue", action="store_true",
+                   help="venue may confirm orders and cancels late: count them until confirmed")
+    s.add_argument("--ack-timeout", type=int, default=10, help="snapshots before an unconfirmed order expires")
     s.set_defaults(func=cmd_serve)
 
     args = p.parse_args(argv)
