@@ -4,6 +4,7 @@
   mm calibrate  grid search on TRAIN seeds only
   mm serve      JSON-lines bridge for an external tournament harness (stdin -> stdout)
   mm ws URL     the same bridge over a WebSocket, with reconnects
+  mm demo       live dashboard in the browser: watch the agent and trigger market events
 """
 
 from __future__ import annotations
@@ -90,6 +91,13 @@ def cmd_ws(args) -> int:
     return 0
 
 
+def cmd_demo(args) -> int:
+    from mm.live.demo import serve_demo
+
+    serve_demo(args.host, args.port, seed=args.seed, speed=args.speed, open_browser=not args.no_browser)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="mm", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -129,6 +137,14 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--no-reconnect", action="store_true", help="exit on any disconnect")
     w.add_argument("--max-retries", type=int, default=None, help="consecutive failed reconnects before giving up")
     w.set_defaults(func=cmd_ws)
+
+    d = sub.add_parser("demo", help="live dashboard: watch the agent trade and trigger market events")
+    d.add_argument("--port", type=int, default=8000)
+    d.add_argument("--host", default="127.0.0.1")
+    d.add_argument("--seed", type=int, default=1)
+    d.add_argument("--speed", type=int, default=10, choices=(2, 5, 10, 20, 50), help="steps per second")
+    d.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
+    d.set_defaults(func=cmd_demo)
 
     args = p.parse_args(argv)
     return args.func(args)

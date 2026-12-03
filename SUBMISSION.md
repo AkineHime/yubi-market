@@ -17,7 +17,7 @@ A market maker quotes a bid and an ask and earns the spread. It loses through **
 **Trade-offs:** discrete steps rather than events (deterministic, and snipers still punish stale quotes). A closed-form model rather than reinforcement learning (explainable, less overfitting).
 
 ## 3. User Interface
-A CLI (`mm run | calibrate | serve`) and a self-contained HTML report: Sharpe and P&L by scenario with 95% confidence intervals, crash paths, the tournament and correctness checks.
+`mm demo`: live browser dashboard; trigger crashes or informed traders, and quotes, position and a plain-English log react. `mm run` writes an HTML report: decision diagram, flash-crash walkthrough, per-market behaviour, safety checks.
 
 ## 4. System Architecture & Technical Approach
 - **Reservation price:** r = s − q·γ·σ²·τ (q = inventory).
@@ -38,7 +38,7 @@ Checked every step:
 - **Bad data:** malformed views (NaN, crossed, infinite) result in a cancel only.
 - **Determinism:** the same seed gives the same fill log, byte for byte.
 
-**Tests:** 135, including Hypothesis property tests (random order flow, hostile action lists, audited random worlds) and adversarial cases: snipers, a flash crash, spoofing, a one-sided sweeper and garbage feeds.
+**Tests:** 146, including Hypothesis property tests (random order flow, hostile action lists, audited random worlds) and adversarial cases: snipers, a flash crash, spoofing, a one-sided sweeper and garbage feeds.
 
 ## 6. Empirical Benchmarks
 Agents ran solo in identical seeded worlds, over 20 held-out seeds × 3,000 steps plus 30 unseen random worlds. P&L is in ticks·lots, marked to true value.
@@ -52,9 +52,9 @@ Agents ran solo in identical seeded worlds, over 20 held-out seeds × 3,000 step
 - **Tournament** (shared book, 90 rounds): best mean Sharpe (2.5) and most wins (33).
 - **Decision latency:** p50 44 µs, p99 73 µs.
 - **Correctness:** 34,000 audited step checks, 0 violations.
-- **Environment:** Python 3.12, numpy 2.5.5, 16 cores. Calibration used training seeds 0–2 only.
+- **Environment:** Python 3.12, numpy 2.5.5, 16 cores. Calibration used training seeds 0–2.
 
-**Honest gap:** in benign markets (calm: 12,790 vs 12,975), toxicity defence costs 1–3% of P&L against plain A-S: the insurance premium.
+**Honest gap:** in benign markets (calm: 12,790 vs 12,975), toxicity defence costs 1–3% of P&L against plain A-S, an insurance premium.
 
 ## 7. Trade-Off Analysis & Scalability Limits
 - **Python over C++:** three days went to correctness, at the cost of microseconds.

@@ -47,3 +47,6 @@ class Fundamental:
         dv += self._shocks.get(t, 0.0)
         self.value = max(c.floor, self.value + dv)
         return self.value
+
+    def add_shock(self, t: int, dv: float) -> None:
+        self._shocks[t] = self._shocks.get(t, 0.0) + dv

@@ -6,7 +6,20 @@ How the system works, why each choice was made, likely panel questions with answ
 
 ## 1. The one-minute pitch
 
-> "A market maker earns the spread but loses to two things: inventory risk and adverse selection. My agent prices with Avellaneda–Stoikov, shifting both quotes away from inventory it doesn't want. On top of that it measures toxicity two ways. VPIN tells it when flow is one-sided. Markouts on its own fills tell it whether it's been picked off. Toxicity widens its spread and shrinks its size. Every order passes a risk gate that the strategy can't bypass, and that gate *guarantees* the position limit even if every resting order fills. I built a deterministic exchange simulator with hostile traders to prove it. On 30 random worlds it never saw, it gets 1.5× the Sharpe of plain A-S and 10× that of a fixed spread, and 135 tests check the invariants on every step."
+> "A market maker earns the spread but loses to two things: inventory risk and adverse selection. My agent prices with Avellaneda–Stoikov, shifting both quotes away from inventory it doesn't want. On top of that it measures toxicity two ways. VPIN tells it when flow is one-sided. Markouts on its own fills tell it whether it's been picked off. Toxicity widens its spread and shrinks its size. Every order passes a risk gate that the strategy can't bypass, and that gate *guarantees* the position limit even if every resting order fills. I built a deterministic exchange simulator with hostile traders to prove it. On 30 random worlds it never saw, it gets 1.5× the Sharpe of plain A-S and 10× that of a fixed spread, and 146 tests check the invariants on every step."
+
+---
+
+## 1b. Live demo script (about 3 minutes)
+
+Start it before you walk in: `uv run mm demo` (it works offline). The **Reset** button gives a fresh market at any time.
+
+1. **Normal quoting (30 s).** "Blue is our buy price, orange our sell price. Each round trip earns the gap. The dashed line is the true price: the agent never sees it, but we can, so you can see when the agent is wrong."
+2. **Informed traders (45 s).** Press **Informed traders**. "These traders know the true price. Watch the danger score: it crosses 0.25, the badge turns to *Toxic flow*, the spread widens and the size drops. The log says why." Point at the log line.
+3. **Flash crash (60 s).** Press **Flash crash**. "The true price drops 120 ticks in one step. The agent sees a sudden move, doubles its spread, and stands back while the book is one-sided. The position stays inside the red lines because the safety gate checks every order against the worst case." Then the rebound: quotes come back.
+4. **Close (15 s).** "Every number here comes from the same code the tests and benchmarks run. The report shows the same crash step by step." Open `reports/report.html`, section 2.
+
+If asked "is this scripted?": no. The buttons only change the market; the agent's reaction is computed live, and Reset with another seed gives a different market.
 
 ---
 
@@ -129,6 +142,9 @@ An order we've sent but that isn't confirmed yet can still fill, and so can one 
 
 **Q: What if the harness talks WebSocket?**
 `uv run mm ws ws://host/agent --hello '{"op":"login",...}'`. Transport is a thin layer around the same `Session`, so the agent and risk gate don't change. On a disconnect, our orders may have filled while we were away, so after reconnecting it first sends `cancel_all` and refuses to quote until a full snapshot arrives. On the venue side we'd also ask for cancel-on-disconnect. Pings are answered by the `websockets` library. If Yubi uses different field names, `run_ws` takes `translate_in` / `translate_out` functions: one mapping, with no change to the agent.
+
+**Q: Why doesn't the report compare you with other strategies?**
+It's written for people who want to know what our agent does. The comparisons exist and are reproducible: they're in `report.json`, `SUBMISSION.md` §6 and the README. On unseen markets the agent has 1.5× the Sharpe of plain Avellaneda–Stoikov and 10× that of a fixed spread.
 
 **Q: What if the order book's rules change, say to pro-rata matching?**
 Only `src/mm/book` and `src/mm/exchange` change. The agent sees a `MarketView` and returns actions; it never touches the book. The money-balance and no-double-fill tests still apply; only the price-time priority and self-trade tests describe our particular rules.

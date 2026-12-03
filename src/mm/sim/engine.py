@@ -137,45 +137,56 @@ class Simulation:
         )
 
     # -------------------------------------------------------------------- run
-    def run(self) -> SimResult:
-        t0 = time.perf_counter()
-        ex = self.ex
-        records = {a.name: AgentRecord(a.name) for a in self.agents}
-        values: list[float] = []
-        mids: list[float | None] = []
-        checks = 0
-        for t in range(self.scenario.steps):
-            ex.ts = t
-            v = self.fund.step(t)
-            self.world.t, self.world.value = t, v
+    # ``run`` is begin -> step x N -> finish. The live demo (``mm demo``) drives the
+    # same three calls one step at a time, so what it shows is exactly what we test.
+    def begin(self) -> None:
+        self._t0 = time.perf_counter()
+        self.records = {a.name: AgentRecord(a.name) for a in self.agents}
+        self.values: list[float] = []
+        self.mids: list[float | None] = []
+        self.checks = 0
+        self.t = 0
 
-            for p in self.fast:
-                p.act(ex, self.world)
-            for i in self.order_rng.permutation(len(self.slow)):
-                self.slow[i].act(ex, self.world)
-            for i in self.order_rng.permutation(len(self.agents)):
-                agent = self.agents[i]
-                view = self._view(agent, t)
-                s = time.perf_counter_ns()
-                actions = agent.on_event(view)
-                records[agent.name].latency_ns.append(time.perf_counter_ns() - s)
-                records[agent.name].rejects += execute_actions(ex, agent.name, actions)
+    def step(self) -> None:
+        ex, t, records = self.ex, self.t, self.records
+        ex.ts = t
+        v = self.fund.step(t)
+        self.world.t, self.world.value = t, v
 
-            bb, ba = ex.book.best_bid, ex.book.best_ask
-            mid = (bb + ba) / 2.0 if bb is not None and ba is not None else None
-            if mid is not None:
-                self.world.mids.append(mid)
-            values.append(v)
-            mids.append(mid)
-            for a in self.agents:
-                acct = ex.account(a.name)
-                rec = records[a.name]
-                rec.pnl.append(acct.mark(v))
-                rec.inventory.append(acct.position)
-            if self.check:
-                ex.check_invariants()
-                checks += 1
+        for p in self.fast:
+            p.act(ex, self.world)
+        for i in self.order_rng.permutation(len(self.slow)):
+            self.slow[i].act(ex, self.world)
+        for i in self.order_rng.permutation(len(self.agents)):
+            agent = self.agents[i]
+            view = self._view(agent, t)
+            s = time.perf_counter_ns()
+            actions = agent.on_event(view)
+            records[agent.name].latency_ns.append(time.perf_counter_ns() - s)
+            records[agent.name].rejects += execute_actions(ex, agent.name, actions)
 
+        bb, ba = ex.book.best_bid, ex.book.best_ask
+        mid = (bb + ba) / 2.0 if bb is not None and ba is not None else None
+        if mid is not None:
+            self.world.mids.append(mid)
+        self.values.append(v)
+        self.mids.append(mid)
+        for a in self.agents:
+            acct = ex.account(a.name)
+            rec = records[a.name]
+            rec.pnl.append(acct.mark(v))
+            rec.inventory.append(acct.position)
+        if self.check:
+            ex.check_invariants()
+            self.checks += 1
+        self.t = t + 1
+
+    def shock(self, dv: float) -> None:
+        """Move the hidden true value by ``dv`` ticks at the next step (live demo)."""
+        self.fund.add_shock(self.t, dv)
+
+    def finish(self) -> SimResult:
+        ex, records = self.ex, self.records
         h = hashlib.sha256()
         for f in ex.tape:
             h.update(repr((f.ts, f.price, f.qty, f.maker_oid, f.taker_oid, f.maker, f.taker,
@@ -190,14 +201,20 @@ class Simulation:
         return SimResult(
             scenario=self.scenario.name,
             seed=self.seed,
-            steps=self.scenario.steps,
-            values=values,
-            mids=mids,
+            steps=self.t,
+            values=self.values,
+            mids=self.mids,
             records=records,
             fill_hash=h.hexdigest(),
-            wall_seconds=time.perf_counter() - t0,
-            invariant_checks=checks,
+            wall_seconds=time.perf_counter() - self._t0,
+            invariant_checks=self.checks,
         )
+
+    def run(self) -> SimResult:
+        self.begin()
+        for _ in range(self.scenario.steps):
+            self.step()
+        return self.finish()
 
 
 __all__ = ["Simulation", "SimResult", "AgentRecord", "execute_actions", "CASH_SCALE"]

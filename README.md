@@ -10,7 +10,7 @@ An automated market maker that quotes two-sided markets profitably while defendi
 make run
 ```
 
-This builds the pinned Docker image, runs the full test suite (135 tests, including property-based invariant tests), then runs the end-to-end evaluation. The evaluation covers an invariant pass, a determinism check, a benchmark on held-out seeds and unseen random worlds, and a head-to-head tournament. Results go to `reports/report.html` (self-contained, open in any browser) and `reports/report.json`. It takes about 1.5 minutes on a 2-core machine.
+This builds the pinned Docker image, runs the full test suite (146 tests, including property-based invariant tests), then runs the end-to-end evaluation. The evaluation covers an invariant pass, a determinism check, a benchmark on held-out seeds and unseen random worlds, and a head-to-head tournament. Results go to `reports/report.html` and `reports/report.json`. The HTML report is self-contained and written for non-specialists: how the agent decides (a layered diagram), a step-by-step flash crash, what it does in each kind of market, and the safety checks. Comparisons with baseline strategies are kept in `report.json` and below. It takes about 1.5 minutes on a 2-core machine.
 
 Without Docker (needs [uv](https://docs.astral.sh/uv/)):
 
@@ -20,7 +20,16 @@ uv run --frozen mm run             # full evaluation (20 holdout seeds x 8 scena
 uv run --frozen mm calibrate       # parameter search on TRAIN seeds only
 uv run --frozen mm serve           # JSON-lines bridge for an external harness
 uv run --frozen mm ws ws://host/agent   # the same bridge over a WebSocket, with reconnects
+uv run --frozen mm demo            # live dashboard: watch the agent trade, trigger a crash
 ```
+
+## Live demo
+
+```bash
+uv run --frozen mm demo
+```
+
+This opens a dashboard in the browser at `http://127.0.0.1:8000`. It runs the same simulator and agent we test, live, at 2 to 50 steps a second. The page shows the price with our buy and sell quotes, our trades, the order book with our orders highlighted, position against its limit, P&L, the danger (toxicity) score, and the agent's current mode. A log explains each change of behaviour in plain English. The buttons trigger a flash crash, a price spike or a wave of informed traders. It uses only the standard library and needs no internet connection.
 
 ## Execution flow
 
@@ -60,6 +69,7 @@ uv run --frozen mm ws ws://host/agent   # the same bridge over a WebSocket, with
 | `src/mm/adapters/jsonl.py` | stdin/stdout JSON-lines bridge for external harnesses |
 | `src/mm/metrics/stats.py` | Sharpe, drawdown, markouts, bootstrap confidence intervals |
 | `src/mm/pipeline.py`, `report.py`, `cli.py` | `mm run` pipeline and HTML report |
+| `src/mm/live/` | `mm demo` dashboard, agent telemetry and plain-English narration |
 | `configs/scenarios/*.toml` | calm, trending, toxic, jumpy, flash_crash, regime_mix, spoofing, thin_book |
 | `tests/unit`, `tests/invariants`, `tests/adversarial` | Unit, property-based invariant and adversarial suites |
 | `docs/ai-audit.md` | AI assistance audit log |

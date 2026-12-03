@@ -6,7 +6,7 @@
   2. determinism      -- the same job twice must give a byte-identical fill log
   3. benchmark        -- each agent alone, named scenarios x HOLDOUT seeds + unseen random worlds
   4. tournament       -- all agents in the same book, head to head
-  5. showcase series  -- equity & inventory paths for the report charts
+  5. story            -- what our agent did in each market, step by step around the crash
 """
 
 from __future__ import annotations
@@ -55,13 +55,6 @@ def _summarise(metric_rows) -> dict:
                 out[sc]["adaptive"][f"pnl_win_rate_vs_{base}"] = paired_win_rate(
                     [p["adaptive"].pnl for p in ok], [p[base].pnl for p in ok])
     return out
-
-
-def _downsample(xs, n=300):
-    if len(xs) <= n:
-        return list(xs)
-    idx = np.linspace(0, len(xs) - 1, n).round().astype(int)
-    return [xs[i] for i in idx]
 
 
 def full_run(n_seeds: int = 20, n_random: int = 30, tour_seeds: int = 5, steps: int | None = None,
@@ -137,18 +130,22 @@ def full_run(n_seeds: int = 20, n_random: int = 30, tour_seeds: int = 5, steps: 
             key=lambda r: -r["mean_sharpe"]),
     }
 
-    # 5. showcase series ---------------------------------------------------------
-    log("[5/5] showcase paths for the report")
-    show = {}
-    for name in ("flash_crash", "toxic"):
-        sc = next(s for s in scenarios if s.name == name)
+    # 5. what our agent does ------------------------------------------------------
+    log("[5/5] tracing our agent's behaviour in each market (for the report)")
+    from mm.live.telemetry import trace
+
+    story = {}
+    for sc in scenarios:
         sc = sc.with_steps(steps) if steps else sc
-        series = {}
-        for k in AGENT_KINDS:
-            r = Simulation(sc, [make_agent(k)], seeds[0]).run()
-            series[k] = {"pnl": _downsample(r.records[k].pnl), "inventory": _downsample(r.records[k].inventory)}
-        show[name] = {"seed": seeds[0], "steps": sc.steps, "series": series,
-                      "value": _downsample(r.values)}
-    report["showcase"] = show
+        window = None
+        if sc.name == "flash_crash":
+            shock_t = sc.fundamental.shocks[0][0] if sc.fundamental.shocks else sc.steps // 2
+            start = max(0, min(shock_t - 60, sc.steps - 300))
+            window = (start, min(sc.steps, start + 300))
+        story[sc.name] = trace(sc, seeds[0], window)
+        story[sc.name]["description"] = sc.description
+        if window:
+            story[sc.name]["shock_t"] = shock_t
+    report["story"] = story
     report["meta"]["total_wall_seconds"] = time.perf_counter() - t_start
     return report

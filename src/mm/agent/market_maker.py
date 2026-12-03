@@ -162,6 +162,21 @@ class AdaptiveMarketMaker:
             desired.append((Side.SELL, d.ask_px, d.ask_qty))
         return self.risk.filter(reconcile(view.open_orders, desired, c.keep_fraction), view, fair)
 
+    def state(self) -> dict:
+        """What the agent currently believes and intends, for the live demo and report.
+        Read-only: calling it never changes a decision."""
+        d = self.last_decision
+        return {
+            "fair": self.fair, "sigma": self.vol.sigma, "last_move": self.vol.last_move,
+            "toxicity": self.toxicity(), "vpin": self.vpin.value, "adverse": self.markout.adverse,
+            "imbalance": self.imb.value, "jump": self.jump.active, "stale": self.stale,
+            "killed": self.risk.killed, "kill_reason": self.risk.kill_reason,
+            "reservation": d.reservation if d else None, "half_spread": d.half_spread if d else None,
+            "bid": d.bid_px if d else None, "bid_qty": d.bid_qty if d else 0,
+            "ask": d.ask_px if d else None, "ask_qty": d.ask_qty if d else 0,
+            "limit": self.cfg.risk.max_position,
+        }
+
     def _flatten(self, view: MarketView, fair: float) -> list[Action]:
         acts: list[Action] = [CancelAll()]
         q = view.position
