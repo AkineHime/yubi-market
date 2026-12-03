@@ -1,0 +1,144 @@
+# Defense Guide
+
+How the system works, why each choice was made, likely panel questions with answers, and how to change things live. Read this alongside the code; every section names the file to open.
+
+---
+
+## 1. The one-minute pitch
+
+> "A market maker earns the spread but loses to two things: inventory risk and adverse selection. My agent prices with Avellaneda–Stoikov, shifting both quotes away from inventory it doesn't want. On top of that it measures toxicity two ways. VPIN tells it when flow is one-sided. Markouts on its own fills tell it whether it's been picked off. Toxicity widens its spread and shrinks its size. Every order passes a risk gate that the strategy can't bypass, and that gate *guarantees* the position limit even if every resting order fills. I built a deterministic exchange simulator with hostile traders to prove it. On 30 random worlds it never saw, it gets 1.5× the Sharpe of plain A-S and 10× that of a fixed spread, and 117 tests check the invariants on every step."
+
+---
+
+## 2. The maths, step by step (`src/mm/agent/quoting.py`)
+
+### 2.1 Setup
+- The mid price `s` moves like Brownian motion with volatility `σ` (ticks per √step).
+- We hold `q` lots. We're risk-averse with coefficient `γ`.
+- A quote placed `δ` ticks from the mid gets filled at rate `λ(δ) = A·e^(−kδ)`. Further away means fewer fills; `k` says how fast fills dry up.
+
+### 2.2 Reservation price
+If you're long `q`, you value the asset *less* than the mid, because holding it is risky:
+
+```
+r = s − q·γ·σ²·τ
+```
+
+- `q·σ²·τ` is the variance of your inventory's value over horizon `τ`.
+- `γ` converts that variance into a price penalty.
+- **Effect:** when long, both quotes shift down. The bid becomes less attractive (you buy less) and the ask more attractive (you sell more). Inventory mean-reverts with no explicit "dump" logic.
+
+### 2.3 Optimal spread
+```
+δ_bid + δ_ask = γσ²τ + (2/γ)·ln(1 + γ/k)
+```
+
+- **First term:** a volatility premium. Riskier markets get wider quotes.
+- **Second term:** a monopoly-pricing term from the fill-rate curve. If fills drop off fast (large `k`), quote tight. As `γ → 0` it tends to `2/k`.
+
+### 2.4 Why a *rolling* τ
+The original paper has a terminal time `T`, so the horizon is `T − t` and shrinks during the day. A continuous market has no close, so we use a constant `τ = 30` steps. That gives a stationary policy, which makes it testable and reproducible.
+
+### 2.5 Our extensions (and why each one exists)
+
+| Extension | Formula | Threat it answers |
+|---|---|---|
+| Toxicity widening | `δ *= 1 + κ·tox` | informed flow |
+| Size cut | `size *= 1 − 0.7·tox` | informed flow: smaller exposure per fill |
+| Flow skew | `fair += 0.25·imb·σ` | short-term order-flow momentum |
+| One-side widening | `δ_ask += 0.5·σ·max(imb,0)` | aggressive buyers lift our ask |
+| Jump cooldown | `δ *= 2` for 20 steps after a 4σ move | snipers, crashes |
+| Size-capped microprice | touch sizes capped at 10 lots | spoofing |
+| Own-order stripping | remove our own size from the book before any estimate | chasing our own quotes (feedback loop) |
+| Stale widening | widen by 10% per step without a two-sided external book | thin or broken books |
+| Min half-spread 2 ticks | floor | calibration found the A-S formula alone quotes too tight to cover adverse selection |
+
+### 2.6 Toxicity (`src/mm/agent/market_maker.py: toxicity`)
+```
+tox = 0.5 · max(0, VPIN − 0.45)/(1 − 0.45)  +  0.7 · adverse/(adverse + 1)        (clipped to [0,1])
+```
+
+- **VPIN** (`estimators.py: Vpin`): split traded volume into equal buckets of 20 lots and score each bucket `|buy − sell| / 20`. VPIN is the mean over the last 10 buckets. Random flow scores about 0.3–0.4 at this bucket size, which is why the baseline is 0.45. One-sided informed flow pushes it towards 1.
+- **Markout** (`estimators.py: MarkoutTracker`): for each of our fills, `side × (mid 10 steps later − fill price)`. If that average turns negative, the people trading with us know where the price is going. This is the most direct measure of adverse selection *against us*.
+
+---
+
+## 3. The risk gate (`src/mm/agent/risk.py`) — the strongest thing to defend
+
+**Why a separate gate?** Strategy code changes often; the gate rarely does. Every action passes through `RiskManager.filter`, so a strategy bug cannot breach a limit. The property test feeds it *random hostile action lists* and checks the invariants.
+
+**The inventory invariant.** A naive check is `|q| ≤ L`. It's wrong, because resting orders can fill *after* you check. The gate enforces the worst case instead:
+
+```
+q_hi + open_buys  ≤  L          (q_hi = position if every buy IOC fills)
+q_lo − open_sells ≥ −L          (q_lo = position if every sell IOC fills)
+```
+
+Fills move along these constraints and can never violate them. A buy fill raises `q` by `f` and lowers `open_buys` by `f`, so the sum is unchanged. That's why |q| ≤ L holds after **every** event, not just at decision time.
+
+**Kill switch.** It has two legs. An absolute loss limit (P&L ≤ −2,500) protects capital at the start. A drawdown limit (4,000 below peak) stops a profitable agent from giving everything back. After it trips, the gate passes only cancels and IOCs that move towards flat, and it can never cross through zero.
+
+---
+
+## 4. The simulator (`src/mm/sim/`)
+
+- **Why discrete steps?** Determinism, speed, and simplicity. Ordering inside a step encodes latency: snipers act *first*, before we can re-quote, so stale quotes are punished exactly as with real latency.
+- **Why a hidden true value?** It lets us measure adverse selection exactly (markouts against the truth) and lets informed traders exist.
+- **Separate RNG streams** (`SeedSequence.spawn`): adding a participant doesn't change any other participant's randomness, which makes comparisons between agents fair.
+- **Integer accounting:** prices in ticks, sizes in lots, cash in 1/100 tick. Conservation (`Σ position = 0`, `Σ cash + fees = 0`) is asserted *exactly* every step. With floats you can't do that.
+
+---
+
+## 5. Likely questions and answers
+
+**Q: Why Python if markets need speed?**
+In a discrete-step tournament, results come from strategy, not nanoseconds. The decision time is *measured*: p50 44 µs, p99 73 µs. The profile shows agent logic at about 55% of a step and snapshot building at about 17%. Those pieces sit behind narrow interfaces, so they're the ones to port to Rust via PyO3.
+
+**Q: Isn't calibrating parameters overfitting?**
+Calibration only sees training seeds 0–2. Every reported number uses held-out seeds 1000+, plus 30 *randomly generated worlds* whose parameters (volatility, jumps, fees, flow mix) are sampled from wide ranges. The agent beats both baselines there, which is the generalization test. The calibration landscape was also flat (1.66–1.72), so results don't hinge on a lucky point.
+
+**Q: The fixed-spread baseline makes more raw P&L in some scenarios. Why is yours better?**
+It sits at its 50-lot limit with an average |inventory| of about 25–36 lots. It's warehousing directional risk, not making markets. Its drawdowns are 2–14× ours, and in unseen worlds it loses money on average (−3,179). Risk-adjusted, ours wins everywhere.
+
+**Q: Where does your agent lose?**
+In benign markets (calm, trending) plain A-S makes 1–3% more P&L, because our defences cost a little volume. That's an insurance premium: it buys about 46% more P&L and 47% more Sharpe in unseen worlds.
+
+**Q: What if the tournament ranks on raw P&L?**
+Raise `base_size` and lower `min_half_spread` (see §6). The risk gate keeps any setting safe. It's a dial, not a rewrite.
+
+**Q: How do you know there are no double fills?**
+In audit mode the exchange records every order's size and filled quantity and raises on overfill or on a fill after a cancel. A property test drives random multi-owner order flow and checks that every order ends in exactly one state: resting with the correct remainder, fully filled, or cancelled.
+
+**Q: How is it deterministic?**
+Seeded `SeedSequence` streams, a seeded agent order within each step, and no wall-clock dependence in the logic. `mm run` hashes the complete fill log twice and compares.
+
+**Q: What happens if the market data is garbage?**
+`MarketView.sanity_issues()` catches NaN, infinity, non-positive sizes, unordered or crossed books. The agent then sends `CancelAll` and nothing else. A property test fuzzes this.
+
+**Q: How does a self-trade get handled?**
+Cancel-resting self-trade prevention: an incoming order never matches its owner's resting order. The resting order is cancelled instead (`order_book.py: match`).
+
+**Q: Why does the agent strip its own orders from the book?**
+Otherwise the microprice would include our own quotes. We'd chase ourselves, and fair value would drift towards wherever we'd quoted.
+
+**Q: What breaks at 10× scale?**
+The per-step Python loop. Use a Rust core (book, gate, quoting), incremental book diffs instead of full snapshots, and one process per instrument with no shared state. Estimators are O(1) and memory is bounded.
+
+---
+
+## 6. Change it live (recipes)
+
+| Ask | Where | Change |
+|---|---|---|
+| "Tighter position limit, say 20" | `src/mm/agent/risk.py: RiskLimits.max_position` | `= 20`; run `uv run pytest tests/invariants` |
+| "More aggressive, for P&L" | `src/mm/agent/quoting.py: QuoteParams` | `base_size = 8`, `min_half_spread = 1.5` |
+| "More defensive" | same | `tox_widen = 3.0`, `jump_mult = 3.0` |
+| "Add a fee of 0.5 tick" | `configs/scenarios/*.toml` | `[fees] taker_fee = 50` (units are 1/100 tick) |
+| "New scenario" | copy a `.toml` in `configs/scenarios/` | `mm run` picks it up automatically |
+| "Make the sniper faster or smarter" | `toxic.toml` / `jumpy.toml` | lower `edge`, raise `max_size` |
+| "A trader who only sells" | `tests/adversarial/test_adversarial.py: OneSidedSweeper` | already exists; copy the pattern |
+| "Turn off toxicity to compare" | `MMConfig(use_toxicity=False)` | that's exactly the `naive_as` baseline |
+| "Re-tune after a change" | `uv run mm calibrate` | uses training seeds only |
+| "Plug into our harness" | `uv run mm serve` | JSON lines; protocol at the top of `src/mm/adapters/jsonl.py` |
+
+After any change: `uv run pytest -q` (about 20 s), then `uv run mm run --seeds 8 --random-worlds 16` (about 30 s).

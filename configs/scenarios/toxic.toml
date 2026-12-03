@@ -1,0 +1,22 @@
+name = "toxic"
+description = "Heavy informed flow with tight edges: most takers know more than the market maker."
+steps = 3000
+[fundamental]
+sigma = 0.9
+[[flow]]
+type = "background"
+levels = 5
+size = 5
+offset = 2.5
+[[flow]]
+type = "noise"
+rate = 0.8
+[[flow]]
+type = "informed"
+rate = 0.6
+edge = 1.0
+max_size = 6
+count = 2
+[[flow]]
+type = "sniper"
+edge = 2.5

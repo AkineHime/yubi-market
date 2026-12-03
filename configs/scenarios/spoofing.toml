@@ -1,0 +1,20 @@
+name = "spoofing"
+description = "A spoofer repeatedly fakes size at the touch to drag the microprice, then trades the other way."
+steps = 3000
+[fundamental]
+sigma = 0.5
+[[flow]]
+type = "background"
+levels = 5
+size = 5
+offset = 2.5
+[[flow]]
+type = "noise"
+rate = 1.5
+[[flow]]
+type = "spoofer"
+size = 40
+trade_size = 5
+[[flow]]
+type = "informed"
+rate = 0.1

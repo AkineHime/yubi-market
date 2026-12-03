@@ -1,0 +1,88 @@
+# Adversarial Market-Making Agent (Yubi Problem 3)
+
+![ci](https://github.com/AkineHime/yubi-market/actions/workflows/ci.yml/badge.svg)
+
+An automated market maker that quotes two-sided markets profitably while defending itself against adverse selection, toxic flow, jumps, crashes and spoofing. It comes with a deterministic exchange simulator to prove it, a property-based invariant test suite, and a JSON-lines bridge so any external tournament harness can drive it.
+
+## One command
+
+```bash
+make run
+```
+
+This builds the pinned Docker image, runs the full test suite (117 tests, including property-based invariant tests), then runs the end-to-end evaluation. The evaluation covers an invariant pass, a determinism check, a benchmark on held-out seeds and unseen random worlds, and a head-to-head tournament. Results go to `reports/report.html` (self-contained, open in any browser) and `reports/report.json`. It takes about 1.5 minutes on a 2-core machine.
+
+Without Docker (needs [uv](https://docs.astral.sh/uv/)):
+
+```bash
+uv run --frozen pytest -q          # tests
+uv run --frozen mm run             # full evaluation (20 holdout seeds x 8 scenarios + 30 unseen worlds)
+uv run --frozen mm calibrate       # parameter search on TRAIN seeds only
+uv run --frozen mm serve           # JSON-lines bridge for an external harness
+```
+
+## Execution flow
+
+```
+ every step t
+ ┌──────────────────────────────────────────────────────────────────────────────┐
+ │ 1. hidden true value moves   (random walk + jumps + regimes + scheduled shocks)  │
+ │ 2. fast traders act          (snipers hit any quote left stale by step 1)        │
+ │ 3. other flow acts, seeded random order                                          │
+ │      noise · informed · momentum · spoofer · background liquidity               │
+ │ 4. market-making agents act, seeded random order                                 │
+ │      MarketView ──► AdaptiveMarketMaker.on_event ──► RiskManager.filter ──► Exchange │
+ │ 5. mark to true value, record, check invariants (audit mode)                     │
+ └──────────────────────────────────────────────────────────────────────────────┘
+
+ AdaptiveMarketMaker.on_event(view)
+   strip own orders from book ─► estimators (EWMA vol, jump detector, flow imbalance,
+   VPIN, own-fill markouts) ─► fair value (size-capped microprice) ─► toxicity ∈ [0,1]
+   ─► Avellaneda–Stoikov reservation price + spread, widened by toxicity / jumps
+   ─► diff against resting orders (keeps queue priority) ─► RiskManager gate
+```
+
+## Repository map
+
+| Path | What it is |
+|---|---|
+| `src/mm/core/types.py` | Integer value types: prices in ticks, sizes in lots, cash in 1/100 tick. Actions: Place / Cancel / CancelAll / Take |
+| `src/mm/book/order_book.py` | Price-time priority limit order book, self-trade prevention, structural invariant checker |
+| `src/mm/exchange/matching.py` | Order entry, fills, accounts, maker rebate / taker fee, audit mode (no double fills) |
+| `src/mm/sim/` | True-value process, scripted participants, scenario loader, deterministic engine |
+| `src/mm/agent/interface.py` | `MarketView` and the `Agent` protocol: the only thing an agent sees |
+| `src/mm/agent/estimators.py` | O(1) online estimators: EWMA vol, jump detector, flow imbalance, VPIN, markouts |
+| `src/mm/agent/quoting.py` | Avellaneda–Stoikov maths plus toxicity extensions |
+| `src/mm/agent/risk.py` | Risk gate: hard inventory bound, kill switch (loss + drawdown), bands, sanity checks |
+| `src/mm/agent/market_maker.py` | The adaptive agent |
+| `src/mm/agent/baselines.py` | Fixed-spread and plain Avellaneda–Stoikov baselines (same risk gate) |
+| `src/mm/adapters/jsonl.py` | stdin/stdout JSON-lines bridge for external harnesses |
+| `src/mm/metrics/stats.py` | Sharpe, drawdown, markouts, bootstrap confidence intervals |
+| `src/mm/pipeline.py`, `report.py`, `cli.py` | `mm run` pipeline and HTML report |
+| `configs/scenarios/*.toml` | calm, trending, toxic, jumpy, flash_crash, regime_mix, spoofing, thin_book |
+| `tests/unit`, `tests/invariants`, `tests/adversarial` | Unit, property-based invariant and adversarial suites |
+| `docs/ai-audit.md` | AI assistance audit log |
+| `docs/DEFENSE.md` | Design rationale, maths and change recipes |
+
+## Headline results (held-out seeds, from `mm run`)
+
+| World | Agent | Mean P&L | Sharpe | Max drawdown |
+|---|---|---:|---:|---:|
+| 30 unseen random worlds | **Adaptive (ours)** | **7,114** | **8.1** | **1,368** |
+| | Plain Avellaneda–Stoikov | 4,866 | 5.5 | 1,652 |
+| | Fixed spread | −3,179 | 0.8 | 9,683 |
+| Flash crash (20 seeds) | **Adaptive (ours)** | 11,029 | **7.5** | **2,291** |
+| | Fixed spread | 12,252 | 2.2 | 4,850 |
+
+P&L is in ticks·lots, marked to the hidden true value. The full table, with 95% bootstrap intervals for every scenario, is in the report and in `SUBMISSION.md`.
+
+## Plugging into an external tournament
+
+`mm serve` reads one JSON market snapshot per line on stdin and writes one line of actions to stdout. The protocol is documented at the top of `src/mm/adapters/jsonl.py`. Malformed input is answered with `cancel_all` and never crashes the process. Any Python harness can also import `mm.agent.market_maker.AdaptiveMarketMaker` directly and call `on_event(MarketView)`.
+
+## Reproducibility
+
+- **Python dependencies:** pinned in `uv.lock`; every install uses `--frozen`.
+- **Docker images:** the base image and uv are pinned by sha256 digest.
+- **Simulation:** each run is fully determined by its seed. Every component draws from its own `numpy.random.SeedSequence` child stream, and `mm run` verifies that a repeated run reproduces a byte-identical fill log.
+- **Seed separation:** training seeds (0–9) are used only by `mm calibrate`. Every reported number uses held-out seeds (1000+) or randomly generated worlds the agent was never tuned on.

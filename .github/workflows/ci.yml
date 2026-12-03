@@ -1,0 +1,39 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  make-run:
+    name: make run (Docker, timed against the 3-minute budget)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: make run
+        run: |
+          start=$(date +%s)
+          make run
+          elapsed=$(( $(date +%s) - start ))
+          echo "make run took ${elapsed}s (build + tests + evaluation)"
+          echo "### make run: ${elapsed}s (budget 180s)" >> "$GITHUB_STEP_SUMMARY"
+          test "$elapsed" -le 180
+      - name: check report produced
+        run: test -s reports/report.html && test -s reports/report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report
+          path: reports/
+
+  native-tests:
+    name: tests without Docker
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.7"
+      - run: uv sync --frozen
+      - run: uv run --frozen pytest -q

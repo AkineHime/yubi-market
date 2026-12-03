@@ -1,0 +1,19 @@
+name = "thin_book"
+description = "Almost no other liquidity: one-lot background quotes, wide market spread, sparse flow."
+steps = 3000
+[fundamental]
+sigma = 0.7
+[[flow]]
+type = "background"
+levels = 1
+size = 1
+offset = 4.0
+refresh_prob = 0.1
+[[flow]]
+type = "noise"
+rate = 0.6
+mean_size = 3.0
+max_slippage = 15
+[[flow]]
+type = "informed"
+rate = 0.2

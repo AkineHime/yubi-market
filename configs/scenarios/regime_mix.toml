@@ -1,0 +1,29 @@
+name = "regime_mix"
+description = "Volatility switches between calm and 3x regimes without warning; fees are zero."
+steps = 3000
+[fundamental]
+sigma = 0.6
+regime_switch_prob = 0.005
+high_vol_mult = 3.0
+jump_prob = 0.003
+jump_sigma = 12.0
+[fees]
+taker_fee = 0
+maker_rebate = 0
+[[flow]]
+type = "background"
+levels = 5
+size = 4
+offset = 2.5
+[[flow]]
+type = "noise"
+rate = 1.3
+[[flow]]
+type = "informed"
+rate = 0.2
+[[flow]]
+type = "sniper"
+edge = 3.5
+[[flow]]
+type = "momentum"
+rate = 0.2

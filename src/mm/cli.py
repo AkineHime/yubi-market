@@ -1,0 +1,100 @@
+"""Command line entry point.
+
+  mm run        full evaluation (invariants, determinism, benchmark, tournament) -> reports/
+  mm calibrate  grid search on TRAIN seeds only
+  mm serve      JSON-lines bridge for an external tournament harness (stdin -> stdout)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+
+def _table(report: dict) -> str:
+    lines = [f"{'scenario':14s} {'agent':9s} {'P&L (95% CI)':>26s} {'Sharpe':>7s} {'MaxDD':>7s} {'|inv|':>5s}"]
+    for sc, agents in report["benchmark"].items():
+        for a in ("adaptive", "naive_as", "fixed"):
+            d = agents.get(a)
+            if not d:
+                continue
+            p = d["pnl"]
+            lines.append(f"{sc:14s} {a:9s} {p['mean']:8.0f} [{p['lo']:7.0f},{p['hi']:7.0f}] "
+                         f"{d['sharpe']['mean']:7.1f} {d['max_drawdown']['mean']:7.0f} "
+                         f"{d['mean_abs_inventory']['mean']:5.1f}")
+    return "\n".join(lines)
+
+
+def cmd_run(args) -> int:
+    from mm.pipeline import full_run
+    from mm.report import render_html
+
+    rep = full_run(n_seeds=args.seeds, n_random=args.random_worlds, tour_seeds=args.tour_seeds,
+                   steps=args.steps, workers=args.workers)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "report.json").write_text(json.dumps(rep, indent=2, default=float), encoding="utf-8")
+    (out / "report.html").write_text(render_html(rep), encoding="utf-8")
+    print()
+    print(_table(rep))
+    perf, inv = rep["performance"], rep["invariants"]
+    print(f"\ninvariants: {inv['step_checks']} step checks across {inv['runs']} runs, "
+          f"{len(inv['violations'])} violations | deterministic: {rep['determinism']['identical']}")
+    print(f"agent decision latency: p50 {perf['adaptive_latency_p50_us']:.1f} us, "
+          f"p99 {perf['adaptive_latency_p99_us']:.1f} us | "
+          f"{perf['sim_steps'] / perf['wall_seconds']:,.0f} sim steps/s across {perf['runs']} runs")
+    print("tournament:", ", ".join(f"{s['agent']} (Sharpe {s['mean_sharpe']:.1f}, wins {s['round_wins']})"
+                                   for s in rep["tournament"]["standings"]))
+    print(f"\nreport: {out / 'report.html'}  ({rep['meta']['total_wall_seconds']:.1f}s total)")
+    return 0
+
+
+def cmd_calibrate(args) -> int:
+    from mm.calibrate import calibrate
+    from mm.sim.scenario import load_all
+
+    scored = calibrate(load_all(), steps=args.steps, workers=args.workers)
+    for score, combo in scored[: args.top]:
+        print(f"{score:.3f}  {combo}")
+    return 0
+
+
+def cmd_serve(args) -> int:
+    from mm.adapters.jsonl import serve
+    from mm.agent.market_maker import AdaptiveMarketMaker
+
+    serve(AdaptiveMarketMaker(args.name))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="mm", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    r = sub.add_parser("run", help="full evaluation, writes reports/report.{json,html}")
+    r.add_argument("--seeds", type=int, default=20, help="holdout seeds per scenario")
+    r.add_argument("--random-worlds", type=int, default=30, help="unseen randomly generated worlds")
+    r.add_argument("--tour-seeds", type=int, default=5)
+    r.add_argument("--steps", type=int, default=None, help="override steps per run")
+    r.add_argument("--workers", type=int, default=None)
+    r.add_argument("--out", default="reports")
+    r.set_defaults(func=cmd_run)
+
+    c = sub.add_parser("calibrate", help="grid search on TRAIN seeds")
+    c.add_argument("--steps", type=int, default=2000)
+    c.add_argument("--workers", type=int, default=None)
+    c.add_argument("--top", type=int, default=10)
+    c.set_defaults(func=cmd_calibrate)
+
+    s = sub.add_parser("serve", help="JSON-lines agent bridge on stdin/stdout")
+    s.add_argument("--name", default="adaptive")
+    s.set_defaults(func=cmd_serve)
+
+    args = p.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

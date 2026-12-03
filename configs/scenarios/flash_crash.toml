@@ -1,0 +1,23 @@
+name = "flash_crash"
+description = "A 150-tick crash at step 1500 with a partial rebound, amplified by momentum traders and a sniper."
+steps = 3000
+[fundamental]
+sigma = 0.6
+shocks = [[1500, -150.0], [1540, 90.0]]
+[[flow]]
+type = "background"
+levels = 5
+size = 5
+offset = 2.5
+[[flow]]
+type = "noise"
+rate = 1.5
+[[flow]]
+type = "momentum"
+rate = 0.5
+threshold = 4.0
+size = 4
+[[flow]]
+type = "sniper"
+edge = 3.0
+max_size = 30

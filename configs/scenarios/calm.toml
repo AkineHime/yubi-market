@@ -1,0 +1,18 @@
+name = "calm"
+description = "Low volatility, mostly uninformed flow: the easy case where spread capture should dominate."
+steps = 3000
+[fundamental]
+sigma = 0.5
+[[flow]]
+type = "background"
+levels = 5
+size = 5
+offset = 2.5
+[[flow]]
+type = "noise"
+rate = 1.5
+mean_size = 2.0
+[[flow]]
+type = "informed"
+rate = 0.05
+edge = 1.5

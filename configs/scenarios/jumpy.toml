@@ -1,0 +1,22 @@
+name = "jumpy"
+description = "Frequent large jumps in the true value, with a sniper who sweeps any stale quote."
+steps = 3000
+[fundamental]
+sigma = 0.6
+jump_prob = 0.01
+jump_sigma = 20.0
+[[flow]]
+type = "background"
+levels = 4
+size = 5
+offset = 2.5
+[[flow]]
+type = "noise"
+rate = 1.5
+[[flow]]
+type = "sniper"
+edge = 3.0
+max_size = 20
+[[flow]]
+type = "informed"
+rate = 0.1

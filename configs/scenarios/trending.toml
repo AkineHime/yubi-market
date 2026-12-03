@@ -1,0 +1,23 @@
+name = "trending"
+description = "Persistent drift plus momentum chasers: inventory builds against the trend unless skewed away."
+steps = 3000
+[fundamental]
+sigma = 0.6
+drift = 0.06
+[[flow]]
+type = "background"
+levels = 5
+size = 5
+offset = 2.5
+[[flow]]
+type = "noise"
+rate = 1.2
+[[flow]]
+type = "momentum"
+rate = 0.4
+threshold = 3.0
+size = 3
+[[flow]]
+type = "informed"
+rate = 0.15
+edge = 1.5
