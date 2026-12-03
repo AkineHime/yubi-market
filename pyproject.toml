@@ -4,7 +4,10 @@ version = "1.0.0"
 description = "Adversarial market-making agent with a deterministic exchange simulator (Yubi Problem 3)"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
-dependencies = ["numpy>=2.1"]
+dependencies = [
+    "numpy>=2.1",
+    "websockets>=15",
+]
 
 [project.scripts]
 mm = "mm.cli:main"

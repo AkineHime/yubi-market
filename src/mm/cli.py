@@ -3,6 +3,7 @@
   mm run        full evaluation (invariants, determinism, benchmark, tournament) -> reports/
   mm calibrate  grid search on TRAIN seeds only
   mm serve      JSON-lines bridge for an external tournament harness (stdin -> stdout)
+  mm ws URL     the same bridge over a WebSocket, with reconnects
 """
 
 from __future__ import annotations
@@ -73,6 +74,22 @@ def cmd_serve(args) -> int:
     return 0
 
 
+def cmd_ws(args) -> int:
+    import asyncio
+
+    from mm.adapters.jsonl import Session
+    from mm.adapters.ws import run_ws
+    from mm.agent.market_maker import AdaptiveMarketMaker, MMConfig
+    from mm.agent.risk import RiskLimits
+
+    config = MMConfig(risk=RiskLimits(instant_cancels=False)) if args.async_venue else None
+    session = Session(AdaptiveMarketMaker(args.name, config), async_venue=args.async_venue,
+                      ack_timeout=args.ack_timeout)
+    asyncio.run(run_ws(args.url, session, hello=tuple(args.hello), conflate=not args.no_conflate,
+                       reconnect=not args.no_reconnect, max_retries=args.max_retries))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="mm", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -100,6 +117,18 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--conflate", action="store_true",
                    help="when messages queue up, apply them all and decide once on the newest state")
     s.set_defaults(func=cmd_serve)
+
+    w = sub.add_parser("ws", help="connect the agent to a WebSocket venue (same JSON protocol as serve)")
+    w.add_argument("url", help="e.g. ws://host:8080/agent")
+    w.add_argument("--name", default="adaptive")
+    w.add_argument("--hello", action="append", default=[], metavar="JSON",
+                   help="message to send on every connect (login / subscribe); repeatable")
+    w.add_argument("--async-venue", action="store_true", help="count unconfirmed orders and cancels")
+    w.add_argument("--ack-timeout", type=int, default=10)
+    w.add_argument("--no-conflate", action="store_true", help="decide on every message, even in a burst")
+    w.add_argument("--no-reconnect", action="store_true", help="exit on any disconnect")
+    w.add_argument("--max-retries", type=int, default=None, help="consecutive failed reconnects before giving up")
+    w.set_defaults(func=cmd_ws)
 
     args = p.parse_args(argv)
     return args.func(args)
