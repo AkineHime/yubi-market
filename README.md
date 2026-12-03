@@ -10,7 +10,7 @@ An automated market maker that quotes two-sided markets profitably while defendi
 make run
 ```
 
-This builds the pinned Docker image, runs the full test suite (122 tests, including property-based invariant tests), then runs the end-to-end evaluation. The evaluation covers an invariant pass, a determinism check, a benchmark on held-out seeds and unseen random worlds, and a head-to-head tournament. Results go to `reports/report.html` (self-contained, open in any browser) and `reports/report.json`. It takes about 1.5 minutes on a 2-core machine.
+This builds the pinned Docker image, runs the full test suite (130 tests, including property-based invariant tests), then runs the end-to-end evaluation. The evaluation covers an invariant pass, a determinism check, a benchmark on held-out seeds and unseen random worlds, and a head-to-head tournament. Results go to `reports/report.html` (self-contained, open in any browser) and `reports/report.json`. It takes about 1.5 minutes on a 2-core machine.
 
 Without Docker (needs [uv](https://docs.astral.sh/uv/)):
 
@@ -80,7 +80,9 @@ P&L is in ticks·lots, marked to the hidden true value. The full table, with 95%
 
 `mm serve` reads one JSON market snapshot per line on stdin and writes one line of actions to stdout. The protocol is documented at the top of `src/mm/adapters/jsonl.py`. Malformed input is answered with `cancel_all` and never crashes the process. Any Python harness can also import `mm.agent.market_maker.AdaptiveMarketMaker` directly and call `on_event(MarketView)`.
 
-If the venue can reply before it has processed our previous orders or cancels, run `mm serve --async-venue`. Every order then carries a client id (`cid`). Until the venue confirms it (through `acks`, or `cid` echoed in `open_orders` or `my_fills`), the risk gate counts it as open, and cancelled orders keep counting until they leave `open_orders`. That way the position limit holds against what the venue will eventually do, not just its last snapshot. Unconfirmed orders expire after `--ack-timeout` snapshots (default 10), which is the stated latency assumption.
+If the venue can reply before it has processed our previous orders or cancels, run `mm serve --async-venue`. Every order then carries a client id (`cid`). Until the venue confirms it (through `acks`, or `cid` echoed in `open_orders` or `my_fills`), the risk gate counts it as open, and cancelled orders keep counting until they leave `open_orders`. That way the position limit holds against what the venue will eventually do, not just its last snapshot. Unconfirmed orders expire after `--ack-timeout` messages (default 10), which is the stated latency assumption.
+
+Live streams work in either form. A message can be a full snapshot, or a change message (`"deltas"`) that updates the bridge's own copy of the book. Position and cash may be left out of change messages; the bridge then derives them from our fills. If `seq` numbers skip, the book may be wrong, so the bridge cancels everything and answers `"need_snapshot": true` until a full snapshot arrives. For feeds faster than the agent, `mm serve --conflate` applies every queued message but decides once on the newest state. No trade is lost: the reply's `covers` says how many messages it answered. On a test burst of 20,000 change messages, plain mode answered every message in about 1 s, and conflation answered them all in 60 decisions.
 
 ## Reproducibility
 

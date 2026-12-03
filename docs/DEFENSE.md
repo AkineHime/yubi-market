@@ -6,7 +6,7 @@ How the system works, why each choice was made, likely panel questions with answ
 
 ## 1. The one-minute pitch
 
-> "A market maker earns the spread but loses to two things: inventory risk and adverse selection. My agent prices with Avellaneda–Stoikov, shifting both quotes away from inventory it doesn't want. On top of that it measures toxicity two ways. VPIN tells it when flow is one-sided. Markouts on its own fills tell it whether it's been picked off. Toxicity widens its spread and shrinks its size. Every order passes a risk gate that the strategy can't bypass, and that gate *guarantees* the position limit even if every resting order fills. I built a deterministic exchange simulator with hostile traders to prove it. On 30 random worlds it never saw, it gets 1.5× the Sharpe of plain A-S and 10× that of a fixed spread, and 122 tests check the invariants on every step."
+> "A market maker earns the spread but loses to two things: inventory risk and adverse selection. My agent prices with Avellaneda–Stoikov, shifting both quotes away from inventory it doesn't want. On top of that it measures toxicity two ways. VPIN tells it when flow is one-sided. Markouts on its own fills tell it whether it's been picked off. Toxicity widens its spread and shrinks its size. Every order passes a risk gate that the strategy can't bypass, and that gate *guarantees* the position limit even if every resting order fills. I built a deterministic exchange simulator with hostile traders to prove it. On 30 random worlds it never saw, it gets 1.5× the Sharpe of plain A-S and 10× that of a fixed spread, and 130 tests check the invariants on every step."
 
 ---
 
@@ -124,6 +124,9 @@ Seeded `SeedSequence` streams, a seeded agent order within each step, and no wal
 **Q: Your simulator confirms orders instantly. What about a real venue with latency?**
 An order we've sent but that isn't confirmed yet can still fill, and so can one we've cancelled but whose cancel hasn't landed. The gate counts both against the limit (`in_flight`, `instant_cancels=False`), so the guarantee holds against what the venue will eventually do. `mm serve --async-venue` does the bookkeeping with client ids. The cost is that quotes shrink for a step after a cancel-and-replace.
 
+**Q: What if the data arrives as a live stream, not a file?**
+`mm serve` is a streaming loop: it reads a line, answers it, flushes, and waits for the next one. The estimators are O(1) with bounded memory, so a feed that runs for days doesn't slow it down. It accepts full snapshots or change feeds (`"deltas"`), and keeps its own copy of the book for the latter. A gap in `seq` means our book may be wrong, so it cancels everything and asks for a snapshot (`need_snapshot`). For a feed faster than we can decide, `--conflate` applies every queued message and then decides once; trades from skipped messages still reach VPIN. Measured: 20,000 change messages took about 1 s answered one by one, and conflation covered them in 60 decisions.
+
 **Q: What if the order book's rules change, say to pro-rata matching?**
 Only `src/mm/book` and `src/mm/exchange` change. The agent sees a `MarketView` and returns actions; it never touches the book. The money-balance and no-double-fill tests still apply; only the price-time priority and self-trade tests describe our particular rules.
 
@@ -152,6 +155,8 @@ The per-step Python loop. Use a Rust core (book, gate, quoting), incremental boo
 | "Turn off toxicity to compare" | `MMConfig(use_toxicity=False)` | that's exactly the `naive_as` baseline |
 | "Re-tune after a change" | `uv run mm calibrate` | uses training seeds only |
 | "Plug into our harness" | `uv run mm serve` | JSON lines; protocol at the top of `src/mm/adapters/jsonl.py` |
+| "The feed sends book changes, not snapshots" | nothing to change | send `{"seq", "deltas": {"bids": [[p, q]], ...}}`; qty 0 removes a level |
+| "The feed is faster than the agent" | `uv run mm serve --conflate` | decides once per backlog; reply says `covers: n` |
 | "Our venue has latency / async acks" | `uv run mm serve --async-venue --ack-timeout N` | unconfirmed orders and cancels count against limits until acknowledged |
 
 After any change: `uv run pytest -q` (about 20 s), then `uv run mm run --seeds 8 --random-worlds 16` (about 30 s).

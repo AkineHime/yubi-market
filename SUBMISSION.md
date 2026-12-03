@@ -12,7 +12,7 @@ A market maker quotes a bid and an ask and earns the spread. It loses through **
 2. It ignores its own orders, updates its estimators, and computes fair value and toxicity.
 3. It quotes with Avellaneda–Stoikov, widened by toxicity, flow imbalance and jumps.
 4. A strategy-independent **risk gate** filters every action.
-5. `mm serve` exposes the agent to external harnesses over JSON lines.
+5. `mm serve` streams JSON lines to external harnesses (snapshots or deltas).
 
 **Trade-offs:** discrete steps rather than events (deterministic, and snipers still punish stale quotes). A closed-form model rather than reinforcement learning (explainable, less overfitting).
 
@@ -38,7 +38,7 @@ Checked every step:
 - **Bad data:** malformed views (NaN, crossed, infinite) result in a cancel only.
 - **Determinism:** the same seed gives the same fill log, byte for byte.
 
-**Tests:** 122, including Hypothesis property tests (random order flow, hostile action lists, audited random worlds) and adversarial cases: snipers, a flash crash, spoofing, a one-sided sweeper and garbage feeds.
+**Tests:** 130, including Hypothesis property tests (random order flow, hostile action lists, audited random worlds) and adversarial cases: snipers, a flash crash, spoofing, a one-sided sweeper and garbage feeds.
 
 ## 6. Empirical Benchmarks
 Agents ran solo in identical seeded worlds, over 20 held-out seeds × 3,000 steps plus 30 unseen random worlds. P&L is in ticks·lots, marked to true value.

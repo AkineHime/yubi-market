@@ -62,15 +62,14 @@ def cmd_calibrate(args) -> int:
 
 
 def cmd_serve(args) -> int:
-    from mm.adapters.jsonl import AsyncBridge, serve
+    from mm.adapters.jsonl import Session, serve
     from mm.agent.market_maker import AdaptiveMarketMaker, MMConfig
     from mm.agent.risk import RiskLimits
 
-    if not args.async_venue:
-        serve(AdaptiveMarketMaker(args.name))
-        return 0
-    agent = AdaptiveMarketMaker(args.name, MMConfig(risk=RiskLimits(instant_cancels=False)))
-    serve(agent, bridge=AsyncBridge(agent, ack_timeout=args.ack_timeout))
+    config = MMConfig(risk=RiskLimits(instant_cancels=False)) if args.async_venue else None
+    agent = AdaptiveMarketMaker(args.name, config)
+    session = Session(agent, async_venue=args.async_venue, ack_timeout=args.ack_timeout)
+    serve(agent, bridge=session, conflate=args.conflate)
     return 0
 
 
@@ -97,7 +96,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--name", default="adaptive")
     s.add_argument("--async-venue", action="store_true",
                    help="venue may confirm orders and cancels late: count them until confirmed")
-    s.add_argument("--ack-timeout", type=int, default=10, help="snapshots before an unconfirmed order expires")
+    s.add_argument("--ack-timeout", type=int, default=10, help="messages before an unconfirmed order expires")
+    s.add_argument("--conflate", action="store_true",
+                   help="when messages queue up, apply them all and decide once on the newest state")
     s.set_defaults(func=cmd_serve)
 
     args = p.parse_args(argv)
