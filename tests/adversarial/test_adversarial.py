@@ -125,3 +125,65 @@ def test_garbage_feed_never_crashes_and_never_quotes_into_it(bids, asks, positio
 
 def test_drawdown_helper():
     assert max_drawdown([1, 3, 2, 5, 1]) == 4
+
+
+class BookWalker(Participant):
+    """Hostile to the learned fill curve: sweeps deep through both sides of the book so
+    the tape shows trades far from fair, trying to talk the agent into quoting wide."""
+
+    def act(self, ex, world):
+        if self.rng.random() >= 0.3:
+            return
+        if ex.book.best_ask is not None:
+            ex.submit_ioc(self.name, Side.BUY, 40, ex.book.best_ask + 10)
+        if ex.book.best_bid is not None:
+            ex.submit_ioc(self.name, Side.SELL, 40, max(1, ex.book.best_bid - 10))
+
+
+def test_rival_can_only_steer_learned_k_toward_safety():
+    # Printing far trades does lower the learned k (wider quotes), but the rival pays that
+    # spread: we stay inside every limit and earn more than with a fixed k.
+    def run(learn, seed):
+        a = AdaptiveMarketMaker(config=MMConfig(learn_fill_rate=learn))
+        sim = Simulation(SC["calm"].with_steps(1500), [a], seed, check_invariants=True)
+        sim.slow.append(BookWalker("walker", np.random.default_rng(seed)))
+        return a, run_metrics(sim.run(), a.name)
+
+    for seed in SEEDS[:2]:
+        learned, m_l = run(True, seed)
+        _, m_f = run(False, seed)
+        assert learned.fills.k < 0.5  # the attack moved k...
+        assert m_l.pnl > m_f.pnl > 0  # ...in a direction that costs the attacker, not us
+
+
+def test_learned_k_at_its_upper_bound_never_quotes_inside_the_floor():
+    # The dangerous direction is k pushed up (tighter quotes). Pin k at its bound and check
+    # every quote of a full run stays at least min_half_spread from the reservation price.
+    a = AdaptiveMarketMaker()
+    a.fills.fit = lambda: None  # freeze the model
+    a.fills.k = a.fills.k_bounds[1]
+    floor = a.cfg.quote.min_half_spread
+    sim = Simulation(SC["calm"].with_steps(800), [a], 1, check_invariants=True)
+    sim.begin()
+    quoted = 0
+    for _ in range(800):
+        sim.step()
+        s = a.state()
+        if s["half_spread"] is not None:  # quotes sit around the reservation price
+            assert s["half_spread"] >= floor - 1e-9
+        if s["bid"] is not None:
+            assert s["reservation"] - s["bid"] >= floor - 1e-9
+            quoted += 1
+        if s["ask"] is not None:
+            assert s["ask"] - s["reservation"] >= floor - 1e-9
+    assert quoted > 700
+
+
+def test_copies_of_ourselves_in_one_book_stay_inside_limits():
+    # Self-play: identical agents price off each other's quotes (the thin book makes this
+    # worst). Profit is shared and can shrink, but every limit and invariant must hold.
+    for sc in (SC["thin_book"], random_scenario(10_007)):
+        agents = [make_agent("adaptive", f"copy{i}") for i in range(3)] + [make_agent("naive_as"), make_agent("fixed")]
+        res = Simulation(sc.with_steps(1000), agents, 1, check_invariants=True).run()
+        for a in agents:
+            assert max(abs(x) for x in res.records[a.name].inventory) <= a.risk.limits.max_position

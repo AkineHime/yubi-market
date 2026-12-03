@@ -6,7 +6,7 @@ How the system works, why each choice was made, likely panel questions with answ
 
 ## 1. The one-minute pitch
 
-> "A market maker earns the spread but loses to two things: inventory risk and adverse selection. My agent prices with Avellaneda–Stoikov, shifting both quotes away from inventory it doesn't want. On top of that it measures toxicity two ways. VPIN tells it when flow is one-sided. Markouts on its own fills tell it whether it's been picked off. Toxicity widens its spread and shrinks its size. It also learns from the public tape how quickly a quote gets filled at each distance from fair, and sets its spread from that. Every order passes a risk gate that the strategy can't bypass, and that gate *guarantees* the position limit even if every resting order fills. I built a deterministic exchange simulator with hostile traders to prove it. On 30 random worlds it never saw, it gets 2× the Sharpe of plain A-S and more than 10× that of a fixed spread, and 153 tests check the invariants on every step."
+> "A market maker earns the spread but loses to two things: inventory risk and adverse selection. My agent prices with Avellaneda–Stoikov, shifting both quotes away from inventory it doesn't want. On top of that it measures toxicity two ways. VPIN tells it when flow is one-sided. Markouts on its own fills tell it whether it's been picked off. Toxicity widens its spread and shrinks its size. It also learns from the public tape how quickly a quote gets filled at each distance from fair, and sets its spread from that. Every order passes a risk gate that the strategy can't bypass, and that gate *guarantees* the position limit even if every resting order fills. I built a deterministic exchange simulator with hostile traders to prove it. On 60 random worlds it never saw, it gets nearly 3× the Sharpe of plain A-S, while a fixed spread loses money, and 156 tests check the invariants on every step."
 
 ---
 
@@ -85,7 +85,24 @@ A-S assumes a quote at distance δ from fair is filled at rate `λ(δ) = A·e^(�
 
 **What I tried and didn't keep: GLFT.** Guéant–Lehalle–Fernandez-Tapia (2013) give an infinite-horizon closed form: skew `w = √(σ²γ/(2kA)·(1+γ/k)^(1+k/γ))` per lot, half-spread `(1/γ)ln(1+γ/k) + w/2`. It's in the code (`QuoteParams(model="glft")`, `quoting.py: glft`). On training seeds, with the learned (k, A), its best γ scored 1.117 against 1.154 for A-S plus the same learned k, and with a fixed k it scored below our old agent. On held-out seeds the two tied (1.139 vs 1.144). It adds a parameter (A) and no gain, so A-S stays.
 
-**How these changes were chosen.** Every candidate ran on training seeds 0–9 and 10 training random worlds (500–509). The pick was fixed *before* the held-out run, which happened once: 20 held-out seeds plus 30 unseen random worlds (10,000+). Score = mean over markets of ½·Sharpe/base + ½·P&L/|base|. Held-out result: 1.144 against the previous agent's 1.000. Unseen-world P&L went from 7,114 to 15,806 and Sharpe from 8.1 to 11.1, with lower drawdown. Empty-market P&L tripled. The cost was 5–10% of P&L in toxic, trending and jumpy markets.
+**How these changes were chosen.** Every candidate ran on training seeds 0–9 and 10 training random worlds (500–509). The pick was fixed *before* the held-out run, which happened once: 20 held-out seeds plus 30 unseen random worlds (10,000+). Score = mean over markets of ½·Sharpe/base + ½·P&L/|base|. Held-out result: 1.144 against the previous agent's 1.000. Unseen-world P&L went from 7,114 to 15,806 and Sharpe from 8.1 to 11.1, with lower drawdown. Empty-market P&L tripled. The cost was 5–10% of P&L in toxic, trending and jumpy markets. (The published benchmark now uses 60 unseen worlds, 10,000–10,059, for a tighter interval: 18,127 [14,298, 22,209].)
+
+**Can a rival game the learning?** Tested (`tests/adversarial: BookWalker`). A trader who sweeps deep through the book to print far-away trades does lower our learned k (0.69 → 0.31), so we quote wider, but they're the one paying that spread: on held-out seeds our P&L rose from 19.8k (fixed k) to 27.1k. The dangerous direction is k pushed *up* (tighter quotes). A trader who only ever trades at the touch barely moved it (0.96), and a test pins k at its upper bound and checks every quote still sits at least the 2-tick floor from the reservation price.
+
+**Also tried, not kept:** separate fill curves for toxic and calm periods (scores 0.989–0.997; the toxic-market gap isn't a fill-curve problem).
+
+### 2.8 Copies of ourselves in one book (self-play)
+Held-out seeds × all markets + 10 unseen worlds, our agent's copies sharing one book:
+
+| Setup | Our copies' total P&L | Kill-switch trips |
+|---|---|---|
+| Solo | 14.3k | 4 |
+| 2 copies | 5.9k | 16 |
+| 3 copies | 4.4k | 37 |
+
+Part of this is simply competition: the same customer flow split more ways at tighter spreads. The rest is **herding**: in thin markets each copy's fair value comes from the other's quotes (we strip our own orders, not a rival's), so they drift together. In the empty market our fair-value error goes from 3 ticks alone to 14 with one copy. Limits still hold (`test_copies_of_ourselves_in_one_book_stay_inside_limits`), and the kill switch does its job. The pre-change agent herded worse (two copies *lost* 2.6k in the empty market; now they make 10.2k).
+
+I tried a Glosten–Milgrom-style fix: fair pulled only partly toward the book and pushed by net aggressive flow. It made the empty market worse on training seeds, so it isn't in. The honest answer for the panel: against rivals who price off the same book, the next step is a fair value that leans on trades rather than quotes, which needs more than two days to validate.
 
 ---
 
@@ -124,16 +141,16 @@ Fills move along these constraints and can never violate them. A buy fill raises
 ## 5. Likely questions and answers
 
 **Q: Why Python if markets need speed?**
-In a discrete-step tournament, results come from strategy, not nanoseconds. The decision time is *measured*: p50 52 µs, p99 90 µs. The profile shows agent logic at about 55% of a step and snapshot building at about 17%. Those pieces sit behind narrow interfaces, so they're the ones to port to Rust via PyO3.
+In a discrete-step tournament, results come from strategy, not nanoseconds. The decision time is *measured*: p50 51 µs, p99 80 µs. The profile shows agent logic at about 55% of a step and snapshot building at about 17%. Those pieces sit behind narrow interfaces, so they're the ones to port to Rust via PyO3.
 
 **Q: Isn't calibrating parameters overfitting?**
-Calibration only sees training seeds 0–2. Every reported number uses held-out seeds 1000+, plus 30 *randomly generated worlds* whose parameters (volatility, jumps, fees, flow mix) are sampled from wide ranges. The agent beats both baselines there, which is the generalization test. The calibration landscape was also flat (1.66–1.72), so results don't hinge on a lucky point. Later changes (the learned fill curve, the one-sided anchor) were chosen the same way: training seeds only, then a single held-out run (§2.7).
+Calibration only sees training seeds 0–2. Every reported number uses held-out seeds 1000+, plus 60 *randomly generated worlds* whose parameters (volatility, jumps, fees, flow mix) are sampled from wide ranges. The agent beats both baselines there, which is the generalization test. The calibration landscape was also flat (1.66–1.72), so results don't hinge on a lucky point. Later changes (the learned fill curve, the one-sided anchor) were chosen the same way: training seeds only, then a single held-out run (§2.7).
 
 **Q: The fixed-spread baseline makes more raw P&L in some scenarios. Why is yours better?**
-It sits at its 50-lot limit with an average |inventory| of about 25–36 lots. It's warehousing directional risk, not making markets. Its drawdowns are 2–14× ours, and in unseen worlds it loses money on average (−3,179). Risk-adjusted, ours wins everywhere.
+It sits at its 50-lot limit with an average |inventory| of about 25–36 lots. It's warehousing directional risk, not making markets. Its drawdowns are 2–14× ours, and in unseen worlds it loses money on average (−5,276). Risk-adjusted, ours wins everywhere.
 
 **Q: Where does your agent lose?**
-Plain A-S makes more P&L in calm (3%), trending (7%) and toxic (10%) markets: our defences, and the wider spreads the learned fill curve picks, cost volume there. That's an insurance premium: in unseen worlds it buys 3.2× the P&L and 2× the Sharpe of plain A-S, with lower drawdown.
+Plain A-S makes more P&L in calm (3%), trending (7%) and toxic (10%) markets: our defences, and the wider spreads the learned fill curve picks, cost volume there. That's an insurance premium: in unseen worlds it buys 4.5× the P&L and 2.8× the Sharpe of plain A-S, with lower drawdown.
 
 **Q: What if the tournament ranks on raw P&L?**
 Raise `base_size` and lower `min_half_spread` (see §6). The risk gate keeps any setting safe. It's a dial, not a rewrite.
@@ -157,7 +174,7 @@ An order we've sent but that isn't confirmed yet can still fill, and so can one 
 `uv run mm ws ws://host/agent --hello '{"op":"login",...}'`. Transport is a thin layer around the same `Session`, so the agent and risk gate don't change. On a disconnect, our orders may have filled while we were away, so after reconnecting it first sends `cancel_all` and refuses to quote until a full snapshot arrives. On the venue side we'd also ask for cancel-on-disconnect. Pings are answered by the `websockets` library. If Yubi uses different field names, `run_ws` takes `translate_in` / `translate_out` functions: one mapping, with no change to the agent.
 
 **Q: Why doesn't the report compare you with other strategies?**
-It's written for people who want to know what our agent does. The comparisons exist and are reproducible: they're in `report.json`, `SUBMISSION.md` §6 and the README. On unseen markets the agent has 2× the Sharpe of plain Avellaneda–Stoikov and more than 10× that of a fixed spread.
+It's written for people who want to know what our agent does. The comparisons exist and are reproducible: they're in `report.json`, `SUBMISSION.md` §6 and the README. On unseen markets the agent has nearly 3× the Sharpe of plain Avellaneda–Stoikov, and a fixed spread loses money.
 
 **Q: What if the order book's rules change, say to pro-rata matching?**
 Only `src/mm/book` and `src/mm/exchange` change. The agent sees a `MarketView` and returns actions; it never touches the book. The money-balance and no-double-fill tests still apply; only the price-time priority and self-trade tests describe our particular rules.

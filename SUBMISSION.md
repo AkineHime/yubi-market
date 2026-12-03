@@ -39,28 +39,28 @@ Checked every step:
 - **Bad data:** malformed views (NaN, crossed, infinite) result in a cancel only.
 - **Determinism:** the same seed gives the same fill log, byte for byte.
 
-**Tests:** 153, including Hypothesis property tests and adversarial cases: snipers, flash crash, spoofing, one-sided sweeps, garbage feeds.
+**Tests:** 156, including Hypothesis property tests and adversarial cases: snipers, flash crash, spoofing, one-sided sweeps, garbage feeds, learning manipulation, self-play.
 
 ## 6. Empirical Benchmarks
-Solo runs in identical seeded worlds: 20 held-out seeds × 3,000 steps, plus 30 unseen random worlds. P&L in ticks·lots at true value.
+Solo runs in identical seeded worlds: 20 held-out seeds × 3,000 steps, plus 60 unseen random worlds. P&L in ticks·lots at true value.
 
 | World | Ours: P&L / Sharpe / MaxDD | Plain A-S | Fixed spread |
 |---|---|---|---|
-| Unseen random | **15,806 / 11.1 / 1,095** | 4,866 / 5.5 / 1,652 | −3,179 / 0.8 / 9,683 |
+| Unseen random | **18,127 / 11.1 / 1,206** | 4,010 / 4.0 / 2,093 | −5,276 / 0.0 / 10,947 |
 | Empty market | **36,940 / 17.8** / 625 | 8,364 / 11.3 / 486 | 8,135 / 7.2 / 599 |
 | Flash crash | 10,689 / **7.5 / 2,341** | 11,376 / 6.2 / 2,342 | 12,252 / 2.2 / 4,850 |
 
 - **Tournament** (shared book, 90 rounds): best mean Sharpe (4.7) and most wins (39).
-- **Decision latency:** p50 52 µs, p99 90 µs.
+- **Decision latency:** p50 51 µs, p99 80 µs.
 - **Correctness:** 34,000 audited steps, 0 violations.
-- **Environment:** Python 3.12, numpy 2.5.5, 16 cores. Calibration used training seeds 0–2.
+- **Environment:** Python 3.12, numpy 2.5.5, 16 cores; tuning used training seeds only.
 
-**Honest gap:** in calm, trending and toxic markets we trail plain A-S by 3–10% of P&L; defences and wider learned spreads cost volume.
+**Honest gap:** calm, trending and toxic markets trail plain A-S by 3–10% of P&L; copies of our agent herd in thin books (DEFENSE §2.8).
 
 ## 7. Trade-Off Analysis & Scalability Limits
 - **Python over C++:** correctness first, at the cost of microseconds.
 - **Clipping, not rejecting, orders:** keeps quoting near limits.
-- **Learning only the fill curve:** bounded and seed-deterministic. GLFT was tried; no gain over A-S on training seeds.
+- **Learning only the fill curve:** bounded and seed-deterministic. GLFT was tried: no gain over A-S.
 
 **At 10× load**, agent decisions take ~55% of each step (mostly the risk gate), snapshots ~17%. Remedy: a Rust core via PyO3, incremental book diffs, one process per instrument.
 

@@ -10,13 +10,13 @@ An automated market maker that quotes two-sided markets profitably while defendi
 make run
 ```
 
-This builds the pinned Docker image, runs the full test suite (153 tests, including property-based invariant tests), then runs the end-to-end evaluation. The evaluation covers an invariant pass, a determinism check, a benchmark on held-out seeds and unseen random worlds, and a head-to-head tournament. Results go to `reports/report.html` and `reports/report.json`. The HTML report is self-contained and written for non-specialists: how the agent decides (a layered diagram), a step-by-step flash crash, what it does in each kind of market, and the safety checks. Comparisons with baseline strategies are kept in `report.json` and below. It takes about 1.5 minutes on a 2-core machine.
+This builds the pinned Docker image, runs the full test suite (156 tests, including property-based invariant tests), then runs the end-to-end evaluation. The evaluation covers an invariant pass, a determinism check, a benchmark on held-out seeds and unseen random worlds, and a head-to-head tournament. Results go to `reports/report.html` and `reports/report.json`. The HTML report is self-contained and written for non-specialists: how the agent decides (a layered diagram), a step-by-step flash crash, what it does in each kind of market, and the safety checks. Comparisons with baseline strategies are kept in `report.json` and below. It takes about 1.5 minutes on a 2-core machine.
 
 Without Docker (needs [uv](https://docs.astral.sh/uv/)):
 
 ```bash
 uv run --frozen pytest -q          # tests
-uv run --frozen mm run             # full evaluation (20 holdout seeds x 8 scenarios + 30 unseen worlds)
+uv run --frozen mm run             # full evaluation (20 holdout seeds x 8 scenarios + 60 unseen worlds)
 uv run --frozen mm calibrate       # parameter search on TRAIN seeds only
 uv run --frozen mm serve           # JSON-lines bridge for an external harness
 uv run --frozen mm ws ws://host/agent   # the same bridge over a WebSocket, with reconnects
@@ -79,9 +79,9 @@ This opens a dashboard in the browser at `http://127.0.0.1:8000`. It runs the sa
 
 | World | Agent | Mean P&L | Sharpe | Max drawdown |
 |---|---|---:|---:|---:|
-| 30 unseen random worlds | **Adaptive (ours)** | **15,806** | **11.1** | **1,095** |
-| | Plain Avellaneda–Stoikov | 4,866 | 5.5 | 1,652 |
-| | Fixed spread | −3,179 | 0.8 | 9,683 |
+| 60 unseen random worlds | **Adaptive (ours)** | **18,127** | **11.1** | **1,206** |
+| | Plain Avellaneda–Stoikov | 4,010 | 4.0 | 2,093 |
+| | Fixed spread | −5,276 | 0.0 | 10,947 |
 | Empty market (20 seeds) | **Adaptive (ours)** | **36,940** | **17.8** | 625 |
 | | Plain Avellaneda–Stoikov | 8,364 | 11.3 | 486 |
 | Flash crash (20 seeds) | **Adaptive (ours)** | 10,689 | **7.5** | **2,341** |

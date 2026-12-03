@@ -104,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
 
     r = sub.add_parser("run", help="full evaluation, writes reports/report.{json,html}")
     r.add_argument("--seeds", type=int, default=20, help="holdout seeds per scenario")
-    r.add_argument("--random-worlds", type=int, default=30, help="unseen randomly generated worlds")
+    r.add_argument("--random-worlds", type=int, default=60, help="unseen randomly generated worlds")
     r.add_argument("--tour-seeds", type=int, default=5)
     r.add_argument("--steps", type=int, default=None, help="override steps per run")
     r.add_argument("--workers", type=int, default=None)

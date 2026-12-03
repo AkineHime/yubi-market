@@ -57,7 +57,7 @@ def _summarise(metric_rows) -> dict:
     return out
 
 
-def full_run(n_seeds: int = 20, n_random: int = 30, tour_seeds: int = 5, steps: int | None = None,
+def full_run(n_seeds: int = 20, n_random: int = 60, tour_seeds: int = 5, steps: int | None = None,
              workers: int | None = None, log=print) -> dict:
     t_start = time.perf_counter()
     scenarios = load_all()
