@@ -41,5 +41,7 @@ class FixedSpreadMM:
 
 
 def naive_as(name: str = "naive_as") -> AdaptiveMarketMaker:
-    """Plain Avellaneda-Stoikov: same machinery, toxicity/jump/imbalance layers switched off."""
-    return AdaptiveMarketMaker(name, MMConfig(use_toxicity=False))
+    """Plain Avellaneda-Stoikov: same machinery, toxicity/jump/imbalance layers switched off,
+    textbook fixed k, and none of the later thin-market refinements."""
+    return AdaptiveMarketMaker(name, MMConfig(use_toxicity=False, learn_fill_rate=False,
+                                              one_sided_fair=False, stale_widen=0.1))

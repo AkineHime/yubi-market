@@ -24,7 +24,7 @@ PLAIN = {
     "thin_book": ("Empty market", "Almost nobody else is quoting: a wide, thin market."),
 }
 GROUPS = [("quoting", "Normal quoting", "--s1"), ("defending", "Defending", "--s2"),
-          ("reducing", "Reducing position", "--s3"), ("standing_back", "Standing back", "--muted")]
+          ("reducing", "Reducing position", "--s3"), ("standing_back", "Stopped (kill switch)", "--muted")]
 
 CSS = """
 :root{color-scheme:light;--bg:#f7f7f5;--surface:#fff;--text:#191919;--text2:#666;--grid:#e6e6e3;--axis:#bdbdb8;
@@ -172,7 +172,7 @@ const el = (t, a={}, p) => { const e = document.createElementNS(NS, t); let st =
   if (st) e.setAttribute('style', st); if (p) p.appendChild(e); return e; };
 const fmt = (x, d=0) => x == null ? '–' : Number(x).toLocaleString(undefined, {maximumFractionDigits:d, minimumFractionDigits:d});
 const MODE = {normal:'Normal quoting', defensive:'Defending: toxic flow', jump:'Defending: sudden move',
-  leaning:'Reducing position', blind:'Standing back: no clear prices', killed:'Standing back: kill switch', event:'Market event'};
+  leaning:'Reducing position', blind:'Defending: one-sided market', killed:'Stopped: kill switch', event:'Market event'};
 function nice(lo, hi, n=5){ if (!(hi > lo)) { hi = lo + 1; lo -= 1; } const s0 = (hi-lo)/n, mag = Math.pow(10, Math.floor(Math.log10(s0)));
   const step = [1,2,2.5,5,10].map(m=>m*mag).find(s => s >= s0); const t=[];
   for (let v=Math.floor(lo/step)*step; v<=Math.ceil(hi/step)*step+1e-9; v+=step) t.push(+v.toFixed(6)); return t; }

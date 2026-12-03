@@ -38,6 +38,8 @@ class QuoteParams:
     jump_mult: float = 2.0
     base_size: int = 5
     tox_size_cut: float = 0.7  # at toxicity 1, size is cut by 70%
+    model: str = "as"  # "as" (Avellaneda-Stoikov, rolling tau) or "glft" (infinite horizon)
+    arrival_a: float = 0.3  # GLFT fill intensity at the fair price (per step), if not learned
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,9 +56,24 @@ def reservation_price(fair: float, q: int, sigma: float, p: QuoteParams) -> floa
     return fair - q * p.gamma * sigma * sigma * p.tau
 
 
-def as_half_spread(sigma: float, p: QuoteParams) -> float:
-    total = p.gamma * sigma * sigma * p.tau + (2.0 / p.gamma) * math.log1p(p.gamma / p.k)
+def as_half_spread(sigma: float, p: QuoteParams, k: float | None = None) -> float:
+    total = p.gamma * sigma * sigma * p.tau + (2.0 / p.gamma) * math.log1p(p.gamma / (k if k is not None else p.k))
     return total / 2.0
+
+
+def glft(q: int, sigma: float, gamma: float, k: float, a: float) -> tuple[float, float]:
+    """Gueant-Lehalle-Fernandez-Tapia (2013) closed-form approximation for a market with
+    no closing time and bounded inventory:
+
+        delta_bid(q) ~ (1/g) ln(1 + g/k) + (2q + 1)/2 * w
+        delta_ask(q) ~ (1/g) ln(1 + g/k) - (2q - 1)/2 * w
+        w = sqrt( sigma^2 g / (2 k A) * (1 + g/k)^(1 + k/g) )
+
+    which is a reservation-price shift of -q*w and a half-spread of base + w/2.
+    Returns (inventory skew per lot w, half-spread)."""
+    base = math.log1p(gamma / k) / gamma
+    w = math.sqrt(sigma * sigma * gamma / (2.0 * k * a) * math.exp((1.0 + k / gamma) * math.log1p(gamma / k)))
+    return w, base + w / 2.0
 
 
 def compute_quotes(
@@ -69,14 +86,23 @@ def compute_quotes(
     jump_active: bool,
     p: QuoteParams,
     use_toxicity: bool = True,
+    k: float | None = None,
+    arrival_a: float | None = None,
 ) -> QuoteDecision:
+    """``k`` / ``arrival_a`` override the fixed parameters with learned ones."""
     tox = min(1.0, max(0.0, toxicity)) if use_toxicity else 0.0
     imb = max(-1.0, min(1.0, imbalance)) if use_toxicity else 0.0
 
     fair_adj = fair + p.imb_skew * imb * sigma
-    r = reservation_price(fair_adj, q, sigma, p)
+    kk = k if k is not None else p.k
+    if p.model == "glft":
+        w, base_half = glft(q, sigma, p.gamma, kk, arrival_a if arrival_a is not None else p.arrival_a)
+        r = fair_adj - q * w
+    else:
+        r = reservation_price(fair_adj, q, sigma, p)
+        base_half = as_half_spread(sigma, p, kk)
 
-    half = as_half_spread(sigma, p) * (1.0 + p.tox_widen * tox)
+    half = base_half * (1.0 + p.tox_widen * tox)
     if jump_active and use_toxicity:
         half *= p.jump_mult
     half = min(p.max_half_spread, max(p.min_half_spread, half))

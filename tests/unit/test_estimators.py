@@ -78,3 +78,31 @@ def test_jump_detector_cooldown():
         j.update(0.0, 1.0)
     assert not j.active
     assert math.isfinite(j.remaining)
+
+
+def test_fill_rate_model_recovers_known_intensity():
+    # Each step and side, a quote at distance d would be hit with probability 1 - exp(-A e^{-k d}).
+    # Draw the furthest distance traders reached from exactly that law and check A, k come back.
+    from mm.agent.estimators import FillRateModel
+
+    A, k = 1.2, 0.6
+    rng = np.random.default_rng(0)
+    fm = FillRateModel(halflife=1e9, refit_every=10**9)
+    for _ in range(20_000):
+        # P(reach >= d) = 1 - exp(-A e^{-k d})  =>  reach = ln(A / -ln(1 - u)) / k
+        fm.observe([math.log(A / -math.log1p(-u)) / k for u in rng.random(2)])
+    fm.fit()
+    assert fm.fitted
+    assert fm.k == pytest.approx(k, rel=0.1)
+    assert fm.A == pytest.approx(A, rel=0.15)
+
+
+def test_fill_rate_model_keeps_prior_until_enough_data_and_respects_bounds():
+    from mm.agent.estimators import FillRateModel
+
+    fm = FillRateModel(k0=1.0, a0=0.3, refit_every=1)
+    fm.observe([-math.inf, -math.inf])
+    assert (fm.k, fm.A, fm.fitted) == (1.0, 0.3, False)
+    for _ in range(500):  # every quote at every distance is always hit: a flat, k -> 0 curve
+        fm.observe([100.0, 100.0])
+    assert fm.k_bounds[0] <= fm.k <= fm.k_bounds[1] and fm.a_bounds[0] <= fm.A <= fm.a_bounds[1]

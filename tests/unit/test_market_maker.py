@@ -85,3 +85,25 @@ def test_kill_switch_cancels_and_only_reduces():
     assert takes and all(a.side is Side.SELL and a.qty <= 30 for a in takes)
     # stays killed even when the loss recovers
     assert not any(isinstance(a, Place) for a in mm.on_event(view(position=0, cash=0)))
+
+
+def test_one_sided_book_keeps_fair_below_visible_asks():
+    # Only asks visible: whatever fair the agent carried, it must not sit at or above them,
+    # or its own bid would be priced off a value the market is already offering below.
+    from mm.agent.market_maker import MMConfig
+
+    for cfg in (MMConfig(), MMConfig(one_sided_fair=False)):
+        mm = AdaptiveMarketMaker(config=cfg)
+        mm.on_event(view(t=1, bids=((10_048, 5),), asks=((10_052, 5),)))
+        mm.on_event(view(t=2, bids=(), asks=((10_010, 5),)))
+        if cfg.one_sided_fair:
+            assert mm.fair < 10_010
+        else:
+            assert mm.fair >= 10_010  # the old behaviour this flag fixes
+
+
+def test_naive_baseline_is_textbook():
+    from mm.agent.baselines import naive_as
+
+    c = naive_as().cfg
+    assert not c.use_toxicity and not c.learn_fill_rate and not c.one_sided_fair and c.stale_widen == 0.1

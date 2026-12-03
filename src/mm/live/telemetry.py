@@ -17,7 +17,7 @@ from mm.sim.engine import Simulation
 # and a sentence template for the event log.
 MODES = {
     "killed": "Kill switch",
-    "blind": "No clear prices",
+    "blind": "One-sided market",
     "jump": "Sudden move",
     "defensive": "Toxic flow",
     "leaning": "Reducing position",
@@ -153,7 +153,8 @@ def explain(mode: str, fr: dict) -> str:
         return (f"Holding {abs(pos)} lots {'long' if pos > 0 else 'short'} ({abs(pos) * 100 // lim}% of the "
                 f"{lim}-lot limit). Shifting both quotes {direction} back toward flat.")
     if mode == "blind":
-        return "No two-sided market to price from. Pulling quotes wider until prices are visible again."
+        return ("Only one side of the market is visible. Still quoting, but wider, with the fair price kept "
+                "on the right side of the visible orders, until both sides come back.")
     if mode == "killed":
         return (f"Kill switch: {fr['kill_reason']}. All orders cancelled; now only reducing the position, "
                 f"a few lots at a time, never adding risk.")
@@ -167,7 +168,7 @@ def public(fr: dict) -> dict:
 # ----------------------------------------------------------------------- report
 GROUPS = {  # the report shows four plain behaviours instead of six internal modes
     "normal": "quoting", "defensive": "defending", "jump": "defending",
-    "leaning": "reducing", "blind": "standing_back", "killed": "standing_back",
+    "leaning": "reducing", "blind": "defending", "killed": "standing_back",
 }
 KEEP = ("t", "value", "mid", "bid", "ask", "pos", "pnl", "tox", "mode", "fills")
 

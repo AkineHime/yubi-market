@@ -73,3 +73,24 @@ def test_never_inverted(q, tox):
     d = quote(q=q, toxicity=tox, sigma=3.0)
     if d.bid_px is not None and d.ask_px is not None:
         assert d.bid_px < d.ask_px
+
+
+def test_glft_closed_form_properties():
+    from mm.agent.quoting import glft
+
+    w, half = glft(0, 1.0, 0.01, 1.0, 0.5)
+    assert w > 0 and half == pytest.approx(math.log1p(0.01) / 0.01 + w / 2)
+    assert glft(0, 2.0, 0.01, 1.0, 0.5)[0] == pytest.approx(2 * w)  # skew scales with sigma
+    assert glft(0, 1.0, 0.01, 1.0, 2.0)[0] < w  # busier market => less skew needed
+
+
+def test_glft_mode_skews_against_inventory():
+    p = QuoteParams(model="glft")
+    flat, long_, short = quote(p=p), quote(p=p, q=20), quote(p=p, q=-20)
+    assert short.reservation > flat.reservation > long_.reservation
+    assert long_.bid_px <= flat.bid_px and short.ask_px >= flat.ask_px
+
+
+def test_learned_k_overrides_spread():
+    wide, tight = quote(k=0.2), quote(k=3.0)
+    assert wide.ask_px - wide.bid_px > tight.ask_px - tight.bid_px

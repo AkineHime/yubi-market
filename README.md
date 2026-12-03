@@ -10,7 +10,7 @@ An automated market maker that quotes two-sided markets profitably while defendi
 make run
 ```
 
-This builds the pinned Docker image, runs the full test suite (146 tests, including property-based invariant tests), then runs the end-to-end evaluation. The evaluation covers an invariant pass, a determinism check, a benchmark on held-out seeds and unseen random worlds, and a head-to-head tournament. Results go to `reports/report.html` and `reports/report.json`. The HTML report is self-contained and written for non-specialists: how the agent decides (a layered diagram), a step-by-step flash crash, what it does in each kind of market, and the safety checks. Comparisons with baseline strategies are kept in `report.json` and below. It takes about 1.5 minutes on a 2-core machine.
+This builds the pinned Docker image, runs the full test suite (153 tests, including property-based invariant tests), then runs the end-to-end evaluation. The evaluation covers an invariant pass, a determinism check, a benchmark on held-out seeds and unseen random worlds, and a head-to-head tournament. Results go to `reports/report.html` and `reports/report.json`. The HTML report is self-contained and written for non-specialists: how the agent decides (a layered diagram), a step-by-step flash crash, what it does in each kind of market, and the safety checks. Comparisons with baseline strategies are kept in `report.json` and below. It takes about 1.5 minutes on a 2-core machine.
 
 Without Docker (needs [uv](https://docs.astral.sh/uv/)):
 
@@ -61,7 +61,7 @@ This opens a dashboard in the browser at `http://127.0.0.1:8000`. It runs the sa
 | `src/mm/exchange/matching.py` | Order entry, fills, accounts, maker rebate / taker fee, audit mode (no double fills) |
 | `src/mm/sim/` | True-value process, scripted participants, scenario loader, deterministic engine |
 | `src/mm/agent/interface.py` | `MarketView` and the `Agent` protocol: the only thing an agent sees |
-| `src/mm/agent/estimators.py` | O(1) online estimators: EWMA vol, jump detector, flow imbalance, VPIN, markouts |
+| `src/mm/agent/estimators.py` | Online estimators: EWMA vol, jump detector, flow imbalance, VPIN, markouts, learned fill curve |
 | `src/mm/agent/quoting.py` | Avellaneda–Stoikov maths plus toxicity extensions |
 | `src/mm/agent/risk.py` | Risk gate: hard inventory bound, kill switch (loss + drawdown), bands, sanity checks |
 | `src/mm/agent/market_maker.py` | The adaptive agent |
@@ -79,10 +79,12 @@ This opens a dashboard in the browser at `http://127.0.0.1:8000`. It runs the sa
 
 | World | Agent | Mean P&L | Sharpe | Max drawdown |
 |---|---|---:|---:|---:|
-| 30 unseen random worlds | **Adaptive (ours)** | **7,114** | **8.1** | **1,368** |
+| 30 unseen random worlds | **Adaptive (ours)** | **15,806** | **11.1** | **1,095** |
 | | Plain Avellaneda–Stoikov | 4,866 | 5.5 | 1,652 |
 | | Fixed spread | −3,179 | 0.8 | 9,683 |
-| Flash crash (20 seeds) | **Adaptive (ours)** | 11,029 | **7.5** | **2,291** |
+| Empty market (20 seeds) | **Adaptive (ours)** | **36,940** | **17.8** | 625 |
+| | Plain Avellaneda–Stoikov | 8,364 | 11.3 | 486 |
+| Flash crash (20 seeds) | **Adaptive (ours)** | 10,689 | **7.5** | **2,341** |
 | | Fixed spread | 12,252 | 2.2 | 4,850 |
 
 P&L is in ticks·lots, marked to the hidden true value. The full table, with 95% bootstrap intervals for every scenario, is in the report and in `SUBMISSION.md`.

@@ -26,6 +26,7 @@ class EwmaVol:
         self.floor = floor
         self._last: tuple[int, float] | None = None
         self.last_move = 0.0
+        self.last_gap = 1  # steps the last move was spread over
 
     def update(self, t: int, mid: float) -> None:
         if self._last is not None:
@@ -33,6 +34,7 @@ class EwmaVol:
             gap = max(1, t - t0)
             dm = mid - m0
             self.last_move = dm
+            self.last_gap = gap
             self.var = self.lam * self.var + (1 - self.lam) * (dm * dm) / gap
         self._last = (t, mid)
 
@@ -145,3 +147,70 @@ class JumpDetector:
     @property
     def active(self) -> bool:
         return self.remaining > 0
+
+
+class FillRateModel:
+    """Learns how fast a quote gets filled as a function of its distance from fair value,
+    fitting the standard intensity  lambda(delta) = A * exp(-k * delta).
+
+    It learns from the public tape, not from our own fills, so every distance is
+    observed every step (our own quotes would only ever probe two or three distances).
+    By price priority, a buy trade printing at fair + d or higher would have filled a
+    sell quote of ours resting at fair + d; so per step and per side, the furthest
+    distance aggressive traders reached tells us, for every d, whether a quote at d
+    would have been hit. Exponentially decayed hit rates per whole-tick distance give a
+    probability p, converted to an intensity with lambda = -ln(1 - p); a weighted
+    least-squares line through (d, ln lambda) gives -k (slope) and ln A (intercept).
+    Bounded, refitted every ``refit_every`` steps, O(max_dist) per step."""
+
+    def __init__(self, halflife: float = 1500.0, max_dist: int = 15, k0: float = 1.0, a0: float = 0.3,
+                 min_hits: float = 3.0, k_bounds=(0.2, 5.0), a_bounds=(0.01, 5.0), refit_every: int = 25):
+        self.lam = halflife_to_lambda(halflife)
+        self.max_dist = max_dist
+        self.exposure = 0.0
+        self.hits = [0.0] * (max_dist + 1)
+        self._w = 1.0
+        self.k, self.A = k0, a0
+        self.min_hits, self.k_bounds, self.a_bounds = min_hits, k_bounds, a_bounds
+        self.refit_every, self._n, self.fitted = refit_every, 0, False
+
+    def observe(self, reaches: list[float]) -> None:
+        """``reaches``: per side, the furthest distance from fair that aggressive traders
+        traded at this step (``-inf`` if that side saw no aggressive trade)."""
+        # Lazy decay: rather than shrinking every bucket each step, new observations get a
+        # weight that grows by 1/lam per step; ratios (all the fit uses) are unchanged.
+        self._w /= self.lam
+        w = self._w
+        self.exposure += len(reaches) * w
+        top = self.max_dist
+        for r in reaches:
+            if r >= 0:
+                for d in range(min(top, int(r)) + 1):
+                    self.hits[d] += w
+        if w > 1e150:  # rescale long before float overflow
+            self.exposure /= w
+            self.hits = [h / w for h in self.hits]
+            self._w = 1.0
+        self._n += 1
+        if self._n % self.refit_every == 0:
+            self.fit()
+
+    def fit(self) -> None:
+        pts = []
+        for d in range(1, self.max_dist + 1):  # d = 0 is the touch itself, not a quote we post
+            h = self.hits[d] / self._w  # decayed hit count
+            if h >= self.min_hits and self.exposure > 0:
+                p = min(self.hits[d] / self.exposure, 0.99)
+                pts.append((float(d), math.log(-math.log1p(-p)), h))
+        if len(pts) < 3:
+            return
+        w = sum(e for _, _, e in pts)
+        mx = sum(d * e for d, _, e in pts) / w
+        my = sum(y * e for _, y, e in pts) / w
+        sxx = sum(e * (d - mx) ** 2 for d, _, e in pts)
+        if sxx <= 0:
+            return
+        slope = sum(e * (d - mx) * (y - my) for d, y, e in pts) / sxx
+        self.k = min(self.k_bounds[1], max(self.k_bounds[0], -slope))
+        self.A = min(self.a_bounds[1], max(self.a_bounds[0], math.exp(my - slope * mx)))
+        self.fitted = True

@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from mm.agent.estimators import EwmaVol, FlowImbalance, JumpDetector, MarkoutTracker, Vpin
+from mm.agent.estimators import EwmaVol, FillRateModel, FlowImbalance, JumpDetector, MarkoutTracker, Vpin
 from mm.agent.interface import MarketView, OpenOrder
 from mm.agent.quoting import QuoteParams, compute_quotes
 from mm.agent.risk import RiskLimits, RiskManager
@@ -39,9 +39,12 @@ class MMConfig:
     vol_halflife: float = 50.0
     sigma0: float = 1.0
     flatten_rate: int = 5  # lots per step when killed
-    stale_widen: float = 0.1  # extra half-spread multiplier per step without an external mid
+    stale_widen: float = 0.6  # extra half-spread multiplier per step without an external mid
     keep_fraction: float = 0.5  # keep a resting order if price matches and >= this share remains
     micro_size_cap: float = 10.0  # anti-spoofing: clip touch sizes when computing microprice
+    jump_gap_norm: bool = False  # judge a move made over g silent steps against sigma*sqrt(g)
+    one_sided_fair: bool = True  # with one external side, keep fair consistent with it
+    learn_fill_rate: bool = True  # fit A and k of the fill intensity online (FillRateModel)
 
 
 def external_levels(levels, own: dict[int, int]) -> list[tuple[int, int]]:
@@ -79,6 +82,8 @@ class AdaptiveMarketMaker:
         self.fair: float | None = None
         self.last_trade: float | None = None
         self.stale = 0
+        self.ext_half: float | None = None  # EWMA of the external half-spread
+        self.fills = FillRateModel(k0=c.quote.k, a0=c.quote.arrival_a)
         self.last_decision = None
 
     # ------------------------------------------------------------- signals
@@ -107,19 +112,41 @@ class AdaptiveMarketMaker:
             side = f.side_for(self.name)
             if side is not None:
                 self.markout.on_fill(f.ts, side, f.price, f.qty)
+        if self.cfg.learn_fill_rate and self.fair is not None:
+            # how far from (last step's) fair aggressive buyers and sellers reached
+            up = dn = -math.inf
+            for tr in view.trades:
+                if tr.aggressor is Side.BUY:
+                    up = max(up, tr.price - self.fair)
+                elif tr.aggressor is Side.SELL:
+                    dn = max(dn, self.fair - tr.price)
+            self.fills.observe([up, dn])
 
-        cap = self.cfg.micro_size_cap if self.cfg.use_toxicity else None
+        c = self.cfg
+        cap = c.micro_size_cap if c.use_toxicity else None
         mp = microprice(bids, asks, cap)
         if mp is not None:
             sigma_before = self.vol.sigma
             self.vol.update(view.t, (bids[0][0] + asks[0][0]) / 2.0)
-            self.jump.update(self.vol.last_move, sigma_before)
+            move = self.vol.last_move
+            if c.jump_gap_norm:
+                move /= math.sqrt(self.vol.last_gap)
+            self.jump.update(move, sigma_before)
+            self.ext_half = (asks[0][0] - bids[0][0]) / 2.0 if self.ext_half is None else (
+                0.9 * self.ext_half + 0.1 * (asks[0][0] - bids[0][0]) / 2.0)
             self.fair = mp
             self.stale = 0
         else:
             self.stale += 1
             if self.last_trade is not None and (self.fair is None or self.stale > 5):
                 self.fair = self.last_trade
+            if c.one_sided_fair and self.fair is not None and (bids or asks):
+                # one side visible: fair can't sit beyond it (a typical half-spread inside it)
+                h = self.ext_half if self.ext_half is not None else c.quote.min_half_spread
+                if asks and not bids:
+                    self.fair = min(self.fair, asks[0][0] - h)
+                elif bids and not asks:
+                    self.fair = max(self.fair, bids[0][0] + h)
         self.markout.update(view.t, self.fair)
         return self.fair
 
@@ -146,6 +173,8 @@ class AdaptiveMarketMaker:
             jump_active=self.jump.active,
             p=c.quote,
             use_toxicity=c.use_toxicity,
+            k=self.fills.k if c.learn_fill_rate else None,
+            arrival_a=self.fills.A if c.learn_fill_rate else None,
         )
         if self.stale and c.use_toxicity:  # no external two-sided book: widen
             widen = math.ceil(d.half_spread * c.stale_widen * min(self.stale, 20))
