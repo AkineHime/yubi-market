@@ -4,13 +4,22 @@
 
 An automated market maker that quotes two-sided markets profitably while defending itself against adverse selection, toxic flow, jumps, crashes and spoofing. It comes with a deterministic exchange simulator to prove it, a property-based invariant test suite, and a JSON-lines bridge so any external tournament harness can drive it.
 
+## What the agent does
+
+- **Quotes around a fair value it can defend.** Fair value is the microprice of the outside book, with touch sizes capped so a spoofed order cannot drag it.
+- **Skews against its inventory.** Avellaneda–Stoikov reservation price: holding a long position lowers both quotes so it sells more easily, and the reverse when short.
+- **Learns how far trades reach.** It fits the fill curve λ(δ) = A·e^(−kδ) online from the public tape, so the spread matches the market it is actually in. The fit is bounded and a minimum spread always applies, so rivals cannot talk it into quoting too tight.
+- **Widens when the flow turns toxic.** Excess VPIN and the markouts of its own fills raise a toxicity score in [0, 1] that widens the spread. A 4σ move triggers a jump cooldown.
+- **Keeps quoting in a one-sided book, but wider.** With only bids or only asks visible, fair value is held consistent with the visible side.
+- **Can never breach its limits.** A risk gate, separate from the strategy, clips every order so the position stays within limits even if every open order fills. A kill switch on loss or drawdown cancels everything and only reduces the position.
+
 ## One command
 
 ```bash
 make run
 ```
 
-This builds the pinned Docker image, runs the full test suite (156 tests, including property-based invariant tests), then runs the end-to-end evaluation. The evaluation covers an invariant pass, a determinism check, a benchmark on held-out seeds and unseen random worlds, and a head-to-head tournament. Results go to `reports/report.html` and `reports/report.json`. The HTML report is self-contained and written for non-specialists: how the agent decides (a layered diagram), a step-by-step flash crash, what it does in each kind of market, and the safety checks. Comparisons with baseline strategies are kept in `report.json` and below. It takes about 1.5 minutes on a 2-core machine.
+This builds the pinned Docker image, runs the full test suite (156 tests, including property-based invariant tests), then runs the end-to-end evaluation. The evaluation covers an invariant pass, a determinism check, a benchmark on held-out seeds and unseen random worlds, and a head-to-head tournament. Results go to `reports/report.html` and `reports/report.json`. The HTML report is self-contained and written for non-specialists: how the agent decides (a layered diagram), a step-by-step flash crash, what it does in each kind of market, and the safety checks. Comparisons with baseline strategies are kept in `report.json` and below. To stay under the 3-minute budget, `make run` uses a smaller sample (8 held-out seeds, 16 unseen worlds, 3 tournament seeds) and takes about 1.5 minutes on a 2-core machine. The full evaluation behind the numbers below is `uv run --frozen mm run`.
 
 Without Docker (needs [uv](https://docs.astral.sh/uv/)):
 
@@ -47,9 +56,11 @@ This opens a dashboard in the browser at `http://127.0.0.1:8000`. It runs the sa
 
  AdaptiveMarketMaker.on_event(view)
    strip own orders from book ─► estimators (EWMA vol, jump detector, flow imbalance,
-   VPIN, own-fill markouts) ─► fair value (size-capped microprice) ─► toxicity ∈ [0,1]
-   ─► Avellaneda–Stoikov reservation price + spread, widened by toxicity / jumps
-   ─► diff against resting orders (keeps queue priority) ─► RiskManager gate
+   VPIN, own-fill markouts, learned fill curve A·e^(−kδ)) ─► fair value (size-capped
+   microprice; held consistent with the visible side of a one-sided book) ─► toxicity ∈ [0,1]
+   ─► Avellaneda–Stoikov reservation price + spread (learned k), widened by toxicity /
+      jumps / missing book ─► diff against resting orders (keeps queue priority)
+   ─► RiskManager gate
 ```
 
 ## Repository map
@@ -88,6 +99,10 @@ This opens a dashboard in the browser at `http://127.0.0.1:8000`. It runs the sa
 | | Fixed spread | 12,252 | 2.2 | 4,850 |
 
 P&L is in ticks·lots, marked to the hidden true value. The full table, with 95% bootstrap intervals for every scenario, is in the report and in `SUBMISSION.md`.
+
+In a shared book over 90 tournament rounds, ours has the best mean Sharpe (4.7) and the most wins (39). Decision latency is p50 51 µs, p99 80 µs.
+
+**Where it loses:** in calm, trending and toxic markets it trails plain Avellaneda–Stoikov by 3–10% of P&L, because it pays for protection it does not need there. Several copies of our agent in one thin book herd on each other's quotes and earn less; all copies still stay within their limits. Both are measured in `docs/DEFENSE.md` (§2.7–2.8), along with ideas that were tried and not kept (GLFT quoting, separate fill curves for calm and toxic periods).
 
 ## Plugging into an external tournament
 
